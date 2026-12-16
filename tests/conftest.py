@@ -1,0 +1,187 @@
+"""테스트용 가짜 API 서버. 응답 모양은 공공데이터포털 Swagger 명세(15141808·15141809·15141818)를 따른다.
+
+여기 행은 모두 시험용으로 지어낸 값이다. 실제 경매 데이터가 아니다.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+import httpx
+import pytest
+
+from auctionradar import db
+from auctionradar.config import Settings
+from auctionradar.timeutil import KST
+
+KEY = "test+KEY/abc=="  # 포털 키처럼 + / = 가 섞인 가짜 키
+NOW = int(datetime(2026, 12, 16, 15, 0, tzinfo=KST).timestamp())
+
+
+def trade(i: int, day: str = "2026-12-16", market: str = "110001", item: str = "배추", price: int = 9000, minute: int | None = None) -> dict:
+    m = i if minute is None else minute
+    return {
+        "auctn_seq": str(1000 + i),
+        "scsbd_dt": f"{day} {(5 + m // 60) % 24:02d}:{m % 60:02d}:00",
+        "trd_clcln_ymd": day,
+        "whsl_mrkt_cd": market,
+        "whsl_mrkt_nm": "서울가락",
+        "corp_cd": market + "01",
+        "corp_nm": "가상청과",
+        "gds_lclsf_cd": "06",
+        "gds_lclsf_nm": "채소류",
+        "gds_mclsf_cd": "01",
+        "gds_mclsf_nm": "배추",
+        "gds_sclsf_cd": "00",
+        "gds_sclsf_nm": item,
+        "corp_gds_cd": "A1",
+        "corp_gds_item_nm": item,
+        "corp_gds_vrty_nm": "봄배추",
+        "plor_cd": "1",
+        "plor_nm": "전남 해남",
+        "scsbd_prc": str(price),
+        "qty": "10",
+        "unit_qty": "10",
+        "unit_cd": "12",
+        "unit_nm": "kg",
+        "pkg_cd": "1",
+        "pkg_nm": "망",
+        "spm_no": f"S{i}",
+        "trd_se": "경매",
+    }
+
+
+def settle_row(i: int, day: str = "2026-12-15", market: str = "110001") -> dict:
+    return {
+        "trd_clcln_ymd": day,
+        "whsl_mrkt_cd": market,
+        "whsl_mrkt_nm": "서울가락",
+        "corp_cd": market + "01",
+        "corp_nm": "가상청과",
+        "gds_lclsf_cd": "06",
+        "gds_lclsf_nm": "채소류",
+        "gds_mclsf_cd": "01",
+        "gds_mclsf_nm": "배추",
+        "gds_sclsf_cd": "00",
+        "gds_sclsf_nm": "배추",
+        "trd_se": "경매",
+        "unit_qty": "10",
+        "unit_cd": "12",
+        "unit_nm": "kg",
+        "pkg_cd": "1",
+        "pkg_nm": "망",
+        "sz_cd": "1",
+        "sz_nm": "대",
+        "grd_cd": str(i % 3),
+        "grd_nm": ["특", "상", "보통"][i % 3],
+        "plor_cd": "1",
+        "plor_nm": "전남 해남",
+        "unit_tot_qty": "100",
+        "totprc": "900000",
+        "lwprc": str(8000 + i),
+        "hgprc": "10000",
+        "avgprc": "9000",
+    }
+
+
+def ok(items: list[dict], page: int, rows: int, total: int) -> httpx.Response:
+    return httpx.Response(
+        200,
+        json={
+            "response": {
+                "header": {"resultCode": "00", "resultMsg": "NORMAL SERVICE."},
+                "body": {"items": {"item": items}, "numOfRows": rows, "pageNo": page, "totalCount": total, "dataType": "JSON"},
+            }
+        },
+    )
+
+
+def gateway_error(code: int, msg: str, status: int = 401) -> httpx.Response:
+    return httpx.Response(
+        status,
+        json={"OpenAPI_ServiceResponse": {"cmmMsgHeader": {"errMsg": msg, "returnAuthMsg": msg, "returnReasonCode": str(code)}}},
+    )
+
+
+class FakeKat:
+    def __init__(self):
+        self.realtime: dict[str, list[dict]] = {}
+        self.settle: dict[tuple[str, str], list[dict]] = {}
+        self.codes: dict[str, list[dict]] = {
+            "wholesaleMarkets": [
+                {"whsl_mrkt_cd": "110001", "whsl_mrkt_nm": "서울가락"},
+                {"whsl_mrkt_cd": "210001", "whsl_mrkt_nm": "부산엄궁"},
+            ],
+            "goods": [
+                {"gds_lclsf_cd": "06", "gds_lclsf_nm": "채소류", "gds_mclsf_cd": "01", "gds_mclsf_nm": "배추", "gds_sclsf_cd": "00", "gds_sclsf_nm": "배추"}
+            ],
+        }
+        self.calls: list[tuple[str, dict]] = []
+        self.queue: list = []  # 먼저 돌려줄 응답(또는 예외)
+        self.max_rows: int | None = None  # API 페이지 상한 흉내
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        q = dict(request.url.params)
+        self.calls.append((request.url.path, q))
+        if self.queue:
+            nxt = self.queue.pop(0)
+            if isinstance(nxt, Exception):
+                raise nxt
+            return nxt
+        if not q.get("serviceKey"):
+            return gateway_error(20, "SERVICE_KEY_IS_NULL")
+        if q["serviceKey"] != KEY:
+            return gateway_error(30, "SERVICE_KEY_IS_NOT_REGISTERED_ERROR")
+        page = int(q.get("pageNo", 1))
+        rows = int(q.get("numOfRows", 10))
+        eff = min(rows, self.max_rows) if self.max_rows else rows
+        path = request.url.path
+        if path.endswith("/katRealTime2/trades2"):
+            data = self.realtime.get(q.get("cond[trd_clcln_ymd::EQ]", ""), [])
+            mk = q.get("cond[whsl_mrkt_cd::EQ]")
+            if mk:
+                data = [d for d in data if d["whsl_mrkt_cd"] == mk]
+        elif path.endswith("/katSale/trades"):
+            data = self.settle.get((q.get("cond[trd_clcln_ymd::EQ]", ""), q.get("cond[whsl_mrkt_cd::EQ]", "")), [])
+        elif "/katCode/" in path:
+            data = self.codes.get(path.rsplit("/", 1)[-1], [])
+        else:
+            return gateway_error(12, "NO_OPENAPI_SERVICE_ERROR", 400)
+        chunk = data[(page - 1) * eff : page * eff]
+        return ok(chunk, page, rows, len(data))
+
+    def transport(self) -> httpx.MockTransport:
+        return httpx.MockTransport(self.handler)
+
+    def realtime_calls(self) -> list[dict]:
+        return [q for p, q in self.calls if p.endswith("/trades2")]
+
+
+@pytest.fixture
+def fake() -> FakeKat:
+    return FakeKat()
+
+
+@pytest.fixture
+def settings(tmp_path) -> Settings:
+    return Settings(db_path=str(tmp_path / "t.db"), page_size=3, retry_waits_s=(0.0, 0.0), resync_every_s=3600)
+
+
+@pytest.fixture
+def conn(settings):
+    c = db.connect(settings.db_path)
+    yield c
+    c.close()
+
+
+class Clock:
+    def __init__(self, t: float = NOW):
+        self.t = t
+
+    def __call__(self) -> float:
+        return self.t
+
+
+@pytest.fixture
+def clock() -> Clock:
+    return Clock()
