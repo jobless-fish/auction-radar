@@ -1,0 +1,10 @@
+[Unit]
+Description=auction-radar 자동 반영 10분마다
+
+[Timer]
+OnBootSec=6min
+OnUnitActiveSec=10min
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

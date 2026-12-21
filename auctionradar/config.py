@@ -18,7 +18,8 @@ class Settings:
     db_path: str = "data/auction.db"
     base_url: str = "https://apis.data.go.kr/B552845"
     user_agent: str = "auction-radar/0.1 (public data collector)"
-    timeout_s: float = 30.0
+    # 포털은 기관 서버를 60초까지 기다렸다가 SERVICETIMEOUT_ERROR(05)를 돌려준다. 그 답을 받도록 조금 더 기다린다.
+    timeout_s: float = 75.0
     # 한 번에 받을 행 수. API가 이보다 적게 주면(상한) 수집을 멈추고 알린다.
     page_size: int = 1000
     # 연결 끊김·서버 오류일 때 기다렸다 다시 부르는 간격(초)
@@ -33,6 +34,24 @@ class Settings:
     trade_retain_days: int = 35
     settle_retain_days: int = 800
     call_log_retain_days: int = 60
+
+    # ---- 상시 수집 루프(run) ----
+    poll_every_s: int = 120  # 실시간 경매 증분 수집 간격
+    settle_every_s: int = 3 * 3600  # 정산정보
+    codes_every_s: int = 24 * 3600  # 코드표
+    purge_every_s: int = 24 * 3600  # 보관 기간 지난 행 지우기
+    # 실시간: 자정을 넘는 야간 경매가 있어 어제(정오 전까지)와 내일(18시부터) 날짜도 함께 본다
+    poll_yesterday_until_h: int = 12
+    poll_tomorrow_from_h: int = 18
+    # 실시간 호출을 오늘 예산의 이만큼 넘게 썼으면 전체 재동기화를 건너뛰고 증분만 한다
+    resync_budget_share: float = 0.7
+    # 정산: 최근 며칠은 매번 다시 받고(늦게 들어오는 행), 그 앞은 빈 날짜·시장만 한 번에 이만큼씩 채운다
+    settle_refresh_days: int = 2
+    settle_backfill_days: int = 35
+    settle_backfill_batch: int = 150
+    # 실패가 이어지면 간격을 두 배씩 늘린다(이 값까지). 인증키 문제면 이만큼 쉬었다 다시 본다
+    max_backoff_s: int = 1800
+    auth_hold_s: int = 3600
 
 
 def load_settings(**overrides) -> Settings:

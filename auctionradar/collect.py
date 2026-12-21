@@ -112,7 +112,9 @@ class Collector:
     def _rt_state(self, day: str, scope: str) -> sqlite3.Row | None:
         return self.conn.execute("SELECT * FROM rt_state WHERE trd_date = ? AND scope = ?", (day, scope)).fetchone()
 
-    def poll_realtime(self, day: str | None = None, *, market: str | None = None, force_resync: bool = False) -> PollResult:
+    def poll_realtime(
+        self, day: str | None = None, *, market: str | None = None, force_resync: bool = False, allow_resync: bool = True
+    ) -> PollResult:
         now = int(self._now())
         day = day or kst_day(now)
         scope = market or "*"
@@ -120,7 +122,7 @@ class Collector:
         size = self.s.page_size
         if st is None or st["last_resync_at"] is None:
             mode = "initial"
-        elif force_resync or now - st["last_resync_at"] >= self.s.resync_every_s:
+        elif force_resync or (allow_resync and now - st["last_resync_at"] >= self.s.resync_every_s):
             mode = "resync"
         else:
             mode = "incremental"
@@ -180,11 +182,12 @@ class Collector:
             new += db.insert_trades(self.conn, page.items, now, via=via)
         return pages, fetched, new, total, False
 
-    def poll(self, day: str | None = None, *, force_resync: bool = False) -> list[PollResult]:
+    def poll(self, day: str | None = None, *, force_resync: bool = False, allow_resync: bool = True) -> list[PollResult]:
         """설정한 범위(전국 또는 도매시장 목록)를 한 번 돈다."""
+        kw = {"force_resync": force_resync, "allow_resync": allow_resync}
         if not self.s.markets:
-            return [self.poll_realtime(day, force_resync=force_resync)]
-        return [self.poll_realtime(day, market=m, force_resync=force_resync) for m in self.s.markets]
+            return [self.poll_realtime(day, **kw)]
+        return [self.poll_realtime(day, market=m, **kw) for m in self.s.markets]
 
     # ---- 정산정보 ------------------------------------------------------------
     def settle_day(self, day: str, market: str, *, skip_done: bool = False) -> SettleResult:
@@ -207,15 +210,23 @@ class Collector:
         self.conn.commit()
         return SettleResult(day, market, total, new)
 
-    def backfill_settle(self, days: int, *, end_day: str | None = None, markets: list[str] | None = None) -> list[SettleResult]:
-        """end_day(기본: 어제)부터 거슬러 days일. 이미 받은 날짜·시장은 건너뛴다."""
+    def backfill_settle(
+        self, days: int, *, end_day: str | None = None, markets: list[str] | None = None, limit: int | None = None
+    ) -> list[SettleResult]:
+        """end_day(기본: 어제)부터 거슬러 days일. 이미 받은 날짜·시장은 건너뛴다.
+        limit: 새로 받은 (날짜, 시장)이 이만큼 되면 멈춘다(나머지는 다음 차례에)."""
         end_day = end_day or shift_day(kst_day(self._now()), -1)
         markets = markets or self.markets()
         out = []
+        fetched = 0
         for i in range(days):
             day = shift_day(end_day, -i)
             for m in markets:
-                out.append(self.settle_day(day, m, skip_done=True))
+                if limit is not None and fetched >= limit:
+                    return out
+                r = self.settle_day(day, m, skip_done=True)
+                out.append(r)
+                fetched += 0 if r.skipped else 1
         return out
 
     # ---- 보관 기간 -----------------------------------------------------------

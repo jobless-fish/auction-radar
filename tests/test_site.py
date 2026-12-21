@@ -1,0 +1,89 @@
+"""운영 화면: 수집기 상태 판정, 화면 데이터(키 없음), 정적 파일 만들기와 바꿔 끼우기."""
+
+import json
+
+from auctionradar import cli, db
+from auctionradar.collect import Collector, make_client
+from auctionradar.ops import health, snapshot
+from auctionradar.runner import Runner
+from auctionradar.site import export_site, publish_site
+from conftest import KEY, gateway_error, settle_row, trade
+
+
+def runner_status(**kw):
+    base = {"updated_at": 1000, "state": "ok", "message": "정상", "jobs": [{"name": "realtime", "streak": 0, "last_ok_at": 990}]}
+    base.update(kw)
+    return base
+
+
+def test_health_levels():
+    assert health(None, 1000)["level"] == "down"
+    assert health(runner_status(), 1030) == {"level": "ok", "text": "정상 수집 중"}
+    assert "응답 없음" in health(runner_status(), 1000 + 301)["text"]
+    assert health(runner_status(state="stopped"), 1001)["level"] == "down"
+    assert health(runner_status(state="nokey", message="인증키가 없습니다"), 1001)["text"] == "인증키가 없습니다"
+    warn = health(runner_status(state="backoff", jobs=[{"name": "realtime", "streak": 3, "last_error_kind": "upstream"}]), 1001)
+    assert warn["level"] == "warn" and "3회 연속 실패" in warn["text"] and "기관 서버 무응답" in warn["text"]
+    stale = health(runner_status(jobs=[{"name": "realtime", "streak": 0, "last_ok_at": 1000 - 16 * 60}]), 1001)
+    assert stale["level"] == "warn" and "16분 전" in stale["text"]
+
+
+def collected(fake, conn, settings, clock):
+    fake.realtime["2026-12-16"] = [trade(i, minute=i * 7) for i in range(30)]
+    fake.settle[("2026-12-15", "110001")] = [settle_row(i) for i in range(3)]
+    client = make_client(KEY, conn, settings, transport=fake.transport(), sleep=lambda s: None, now=clock)
+    r = Runner(conn, Collector(conn, client, settings, clock), settings, now=clock)
+    r.step()
+    fake.respond_if = lambda path, q: gateway_error(5, "SERVICETIMEOUT_ERROR", 504) if path.endswith("/trades2") else None
+    clock.t += settings.poll_every_s
+    r.step()
+    return r
+
+
+def test_snapshot_numbers_and_no_key(fake, conn, settings, clock):
+    collected(fake, conn, settings, clock)
+    d = snapshot(conn, int(clock.t), settings)
+    assert d["health"]["level"] == "warn"
+    apis = {a["api"]: a for a in d["apis"]}
+    assert apis["realtime"]["fail"] == 1 and apis["realtime"]["ok"] >= 1 and apis["realtime"]["budget"] == settings.daily_call_budget
+    assert apis["codes"]["budget"] is None and apis["codes"]["calls"] == 8
+    assert sum(h["ok"] + h["fail"] for h in d["hourly_calls"]) == sum(a["calls"] for a in d["apis"])
+    assert d["trades"]["total"] == 30 and d["trades"]["items"][0] == {"item": "배추", "n": 30, "markets": 1}
+    assert d["errors"][0]["err"] == "기관 서버 무응답 (05)" and d["errors"][0]["what"].startswith("2026-12-16 · ")
+    mk = {m["code"]: m for m in d["settle"]["markets"]}
+    assert d["settle"]["days"][-1] == "2026-12-15" and mk["110001"]["totals"][-1] == 3 and mk["110001"]["name"] == "서울가락"
+    assert json.dumps(d, ensure_ascii=False).count(KEY) == 0
+
+
+def test_export_and_swap(fake, conn, settings, clock, tmp_path):
+    collected(fake, conn, settings, clock)
+    out = tmp_path / "www" / "site"
+    info = publish_site(conn, out, int(clock.t), settings, cadence_s=60)
+    assert out.is_symlink() and info["health"] == "warn"
+    html = (out / "index.html").read_text()
+    assert "Content-Security-Policy" in html and "script-src 'self'" in html and 'name="ar-cadence" content="60"' in html
+    js = (out / "app.js").read_text()
+    assert ".innerHTML" not in js and "insertAdjacentHTML" not in js and "eval(" not in js
+    data = json.loads((out / "data" / "ops.json").read_text())
+    assert data["cadence_s"] == 60 and data["today"] == "2026-12-16"
+    first = out.resolve()
+    publish_site(conn, out, int(clock.t) + 60, settings)
+    assert out.resolve() != first and not first.exists()  # 지난 폴더는 지운다
+    assert len([p for p in out.parent.iterdir() if p.name.startswith(".site-")]) == 1
+    for f in out.parent.rglob("*"):
+        if f.is_file():
+            assert KEY not in f.read_text(errors="ignore")
+
+
+def test_empty_db_still_renders(tmp_path, settings, clock):
+    conn = db.connect(str(tmp_path / "empty.db"))
+    info = export_site(conn, tmp_path / "s", int(clock.t), settings)
+    assert info["health"] == "down"
+    d = json.loads((tmp_path / "s" / "data" / "ops.json").read_text())
+    assert d["trades"]["total"] == 0 and d["settle"]["markets"] == [] and d["runner"] is None
+
+
+def test_cli_site(tmp_path, clock, capsys):
+    assert cli.main(["--db", str(tmp_path / "x.db"), "site", "--out", str(tmp_path / "w" / "site"), "--swap"], now=clock) == 0
+    assert "상태 down" in capsys.readouterr().out
+    assert (tmp_path / "w" / "site" / "data" / "ops.json").exists()

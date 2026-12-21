@@ -45,7 +45,7 @@ _KINDS = {
     "1": "server",  # APPLICATION_ERROR
     "2": "server",  # DB_ERROR
     "4": "server",  # HTTP_ERROR
-    "5": "server",  # SERVICETIME_OUT
+    "5": "upstream",  # SERVICETIMEOUT_ERROR: 포털이 기관 서버를 60초 기다리다 포기(HTTP 504)
     "10": "bad_request",  # INVALID_REQUEST_PARAMETER_ERROR
     "11": "bad_request",  # NO_MANDATORY_REQUEST_PARAMETERS_ERROR
     "12": "bad_request",  # NO_OPENAPI_SERVICE_ERROR
@@ -65,6 +65,20 @@ KIND_LABEL = {
     "budget": "오늘 호출 예산 소진(스스로 멈춤)",
     "bad_request": "요청 형식 오류",
     "server": "서버 오류",
+    "upstream": "기관 서버 무응답(포털이 60초 기다리다 포기)",
+    "network": "연결 오류",
+    "bad_response": "응답 모양 이상",
+}
+
+
+# 표·로그용 짧은 이름
+KIND_SHORT = {
+    "auth": "인증키 문제",
+    "quota": "포털 한도 초과",
+    "budget": "예산 소진",
+    "bad_request": "요청 형식 오류",
+    "server": "서버 오류",
+    "upstream": "기관 서버 무응답",
     "network": "연결 오류",
     "bad_response": "응답 모양 이상",
 }
@@ -75,9 +89,11 @@ class ApiError(Exception):
     - auth·quota·budget: 다시 불러도 소용없다. 그 실행을 멈춘다.
     - bad_request: 요청을 고치기 전까지 실패한다.
     - server·network·bad_response: 잠시 뒤 다시 부른다.
+    - upstream: 포털이 이미 60초를 기다린 끝이다. 그 자리에서 되풀이하지 않고, 수집 루프가 간격을 늘려 다시 본다.
     """
 
-    RETRYABLE = frozenset({"server", "network", "bad_response"})
+    RETRYABLE = frozenset({"server", "network", "bad_response", "upstream"})
+    NO_INSTANT_RETRY = frozenset({"upstream"})
     FATAL = frozenset({"auth", "quota", "budget"})
 
     def __init__(self, kind: str, code: str = "", message: str = ""):
@@ -231,7 +247,7 @@ class KatClient:
         key: str,
         *,
         base_url: str = BASE_URL,
-        timeout_s: float = 30.0,
+        timeout_s: float = 75.0,
         retry_waits_s: tuple[float, ...] = (2.0, 5.0, 12.0),
         user_agent: str = "auction-radar/0.1",
         transport: httpx.BaseTransport | None = None,
@@ -298,7 +314,7 @@ class KatClient:
                 self._on_call(api, public, err, len(page.items) if page else 0, page.total if page else 0, ms)
             if err is None:
                 return page  # type: ignore[return-value]
-            if not err.retryable or attempt >= len(self._waits):
+            if not err.retryable or err.kind in ApiError.NO_INSTANT_RETRY or attempt >= len(self._waits):
                 raise err
             self._sleep(self._waits[attempt])
             attempt += 1

@@ -329,3 +329,13 @@ def record_call(
 
 def calls_today(conn: sqlite3.Connection, api: str, now: int) -> int:
     return conn.execute("SELECT COUNT(*) FROM calls WHERE kst_day = ? AND api = ?", (kst_day(now), api)).fetchone()[0]
+
+
+def get_meta(conn: sqlite3.Connection, key: str) -> str | None:
+    row = conn.execute("SELECT v FROM meta WHERE k = ?", (key,)).fetchone()
+    return row[0] if row else None
+
+
+def set_meta(conn: sqlite3.Connection, key: str, value: str) -> None:
+    conn.execute("INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", (key, value))
+    conn.commit()

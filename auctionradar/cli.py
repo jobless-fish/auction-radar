@@ -8,11 +8,14 @@ import logging
 import sys
 import time
 from dataclasses import replace
+from pathlib import Path
 
 from . import db
 from .api import KIND_LABEL, ApiError
 from .collect import Collector, make_client
 from .config import KEY_ENV, load_settings, service_key
+from .runner import Runner, load_status
+from .site import export_site, publish_site
 from .probe import PROBE_RETRY_WAITS_S, PROBE_TIMEOUT_S, ProbeStopped, Progress, run_probe
 from .timeutil import kst_day, kst_iso, valid_day
 
@@ -61,6 +64,15 @@ def _ago(epoch: int | None, now: int) -> str:
 def cmd_status(conn, s, now: int) -> int:
     today = kst_day(now)
     print(f"오늘 {today} (KST) · DB {s.db_path}")
+    rs = load_status(conn)
+    print("\n[수집기]")
+    if rs is None:
+        print("  아직 실행되지 않음 (auction-radar run)")
+    else:
+        print(f"  {rs.get('state')} · {rs.get('message')} · 마지막 신호 {_ago(rs.get('updated_at'), now)}")
+        for j in rs.get("jobs") or []:
+            last = j.get("last_error") if j.get("streak") else j.get("last_result")
+            print(f"  {j['label']:<6} 연속 실패 {j.get('streak', 0)} · 마지막 성공 {_ago(j.get('last_ok_at'), now)} · {last or '-'}")
     print("\n[호출] 오늘 API별 (성공/실패 · 예산)")
     rows = conn.execute(
         "SELECT api, SUM(ok) AS ok, SUM(1 - ok) AS fail, SUM(rows) AS rows, AVG(ms) AS ms "
@@ -108,6 +120,33 @@ def cmd_status(conn, s, now: int) -> int:
     return 0
 
 
+def cmd_run(conn, s, *, once: bool, transport, now, sleep) -> int:
+    import signal
+    import threading
+
+    stop = threading.Event()
+
+    def on_signal(signum, frame) -> None:  # noqa: ARG001
+        log.info("멈춤 신호를 받았습니다. 하던 작업을 마치고 끝냅니다")
+        stop.set()
+
+    if threading.current_thread() is threading.main_thread():
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(sig, on_signal)
+    key = service_key()
+    client = make_client(key, conn, s, transport=transport, sleep=sleep, now=now) if key else None
+    del key
+    if client is None:
+        log.warning("인증키(%s)가 없어 수집하지 않고 기다립니다. 운영 화면에 '인증키 없음'으로 보입니다", KEY_ENV)
+    runner = Runner(conn, Collector(conn, client, s, now) if client else None, s, now=now)
+    try:
+        runner.loop(stop.wait, max_steps=1 if once else None)
+    finally:
+        if client is not None:
+            client.close()
+    return 0
+
+
 def main(argv: list[str] | None = None, *, transport=None, now=time.time, sleep=time.sleep) -> int:
     try:
         return _main(argv, transport=transport, now=now, sleep=sleep)
@@ -134,6 +173,12 @@ def _main(argv: list[str] | None, *, transport, now, sleep) -> int:
     pr = sub.add_parser("probe", help="데이터 모양 확인 보고서 (인증키를 출력하지 않으므로 붙여 넣어도 안전)")
     pr.add_argument("--date", type=_day, help="기준일 (기본: 어제)")
     sub.add_parser("purge", help="보관 기간이 지난 행을 지운다")
+    st = sub.add_parser("site", help="운영 화면을 정적 파일(index.html·data/ops.json)로 만든다")
+    st.add_argument("--out", required=True, help="만들 폴더")
+    st.add_argument("--swap", action="store_true", help="옆 폴더에 만든 뒤 링크만 바꿔 끼운다(서버에서 1분마다)")
+    st.add_argument("--cadence", type=int, default=60, help="화면이 다시 읽는 간격(초)")
+    rn = sub.add_parser("run", help="상시 수집 루프 (코드표·실시간·정산·정리를 각자 간격으로). SIGTERM이면 하던 일을 마치고 끝낸다")
+    rn.add_argument("--once", action="store_true", help="할 때가 된 작업을 한 번만 돌리고 끝낸다")
     a = p.parse_args(argv)
 
     logging.basicConfig(level=logging.DEBUG if a.verbose else logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -147,6 +192,14 @@ def _main(argv: list[str] | None, *, transport, now, sleep) -> int:
         out = Collector(conn, None, s, now).purge()  # type: ignore[arg-type]
         print("지움: " + ", ".join(f"{k} {v:,}" for k, v in out.items()))
         return 0
+
+    if a.cmd == "site":
+        fn = publish_site if a.swap else export_site
+        info = fn(conn, Path(a.out), t, s, cadence_s=a.cadence, db_path=s.db_path)
+        print(f"화면: {a.out} · {info['bytes']:,}바이트 · 상태 {info['health']}")
+        return 0
+    if a.cmd == "run":
+        return cmd_run(conn, s, once=a.once, transport=transport, now=now, sleep=sleep)
 
     key, asked = _key(interactive=(a.cmd == "probe"))
     if not key:
@@ -185,9 +238,9 @@ def _main(argv: list[str] | None, *, transport, now, sleep) -> int:
         print(f"({progress.summary()})")  # type: ignore[union-attr]
         print(
             f"멈춤: {e}.\n"
-            "인증키 문제였다면 포털 관문이 1초 안에 '등록되지 않은 서비스키' 같은 오류를 돌려줍니다. "
-            "응답 없이 시간만 넘었다면 키는 관문을 통과했고, 그 뒤의 데이터 서버(농수산식품유통공사)가 "
-            "지금 답하지 않는 것으로 보입니다. 시간을 두고 다시 실행해 보세요.",
+            "인증키 문제였다면 포털이 1초 안에 '등록되지 않은 서비스키'(30) 같은 오류를 돌려줍니다. "
+            "'기관 서버 무응답'(05)이나 시간 초과라면 키는 포털을 통과했고, 그 뒤의 데이터 서버(농수산식품유통공사)가 "
+            "지금 답하지 않는 것입니다. 시간을 두고 다시 실행해 보세요.",
             file=sys.stderr,
         )
         return 4

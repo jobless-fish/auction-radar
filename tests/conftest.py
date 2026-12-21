@@ -121,6 +121,7 @@ class FakeKat:
         self.max_rows: int | None = None  # API 페이지 상한 흉내
         self.slow_rows: int | None = None  # 이 건수 이상을 한 번에 요청하면 응답이 늦어 시간 초과 흉내
         self.slow_if = None  # (경로, 조회 인자) → True면 시간 초과 흉내
+        self.respond_if = None  # (경로, 조회 인자) → 응답을 주면 그것을 돌려준다(오류 흉내)
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         q = dict(request.url.params)
@@ -138,6 +139,10 @@ class FakeKat:
         rows = int(q.get("numOfRows", 10))
         if (self.slow_rows and rows >= self.slow_rows) or (self.slow_if and self.slow_if(request.url.path, q)):
             raise httpx.ReadTimeout("The read operation timed out", request=request)
+        if self.respond_if:
+            forced = self.respond_if(request.url.path, q)
+            if forced is not None:
+                return forced
         eff = min(rows, self.max_rows) if self.max_rows else rows
         path = request.url.path
         if path.endswith("/katRealTime2/trades2"):

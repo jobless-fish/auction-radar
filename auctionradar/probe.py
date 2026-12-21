@@ -27,7 +27,7 @@ from .timeutil import kst_day, kst_iso, parse_kst, shift_day
 Out = Callable[[str], None]
 
 # 확인용 설정: 한 요청을 이만큼까지 기다리고, 실패해도 다시 부르지 않는다(실패도 결과다).
-PROBE_TIMEOUT_S = 45.0
+PROBE_TIMEOUT_S = 75.0  # 포털이 60초에 끊고 05 오류를 주므로 그보다 조금 길게
 PROBE_RETRY_WAITS_S: tuple[float, ...] = ()
 SIZES = (100, 500, 1000)
 MARKET = "110001"  # 서울 가락시장
@@ -104,7 +104,7 @@ class _Guard:
             if e.fatal and not fatal_ok:  # 키 문제·한도 초과면 더 불러도 소용없다
                 raise
             self.out(f"  ! {label}: 실패 ({KIND_LABEL.get(e.kind, e.kind)})")
-            self.streak = self.streak + 1 if e.kind == "network" else 0
+            self.streak = self.streak + 1 if e.kind in ("network", "upstream") else 0
             if self.streak >= self.stop_after:
                 raise ProbeStopped(f"연속 {self.streak}번 응답이 없어 보고서를 멈춥니다") from None
             return None

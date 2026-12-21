@@ -1,0 +1,40 @@
+# deploy/server-setup.sh가 @...@를 채워 /etc/systemd/system/에 둔다. 직접 고치지 말고 이 틀을 고친다.
+[Unit]
+Description=auction-radar 수집기 (실시간 경매 2분마다, 정산 3시간마다, 코드표 하루 한 번)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=auctionradar
+Group=auctionradar
+WorkingDirectory=@VAR@
+# 인증키는 이 파일에만 있다(root만 읽음). 명령줄과 기록에는 나오지 않는다. 키가 없으면 수집하지 않고 기다린다
+EnvironmentFile=-@ETC@/env
+ExecStart="@PY@" -m auctionradar --db "@VAR@/db/auction.db" run
+Restart=on-failure
+RestartSec=30
+# SIGTERM을 받으면 하던 작업을 마치고 끝낸다. 요청 하나가 75초까지 걸릴 수 있다
+TimeoutStopSec=120
+# 같은 서버의 허브·news-radar를 방해하지 않게: 낮은 우선순위와 상한
+Nice=10
+CPUQuota=40%
+MemoryHigh=200M
+MemoryMax=300M
+UMask=0022
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+ReadWritePaths=@VAR@
+
+[Install]
+WantedBy=multi-user.target

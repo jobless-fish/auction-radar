@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>auction-radar · 공영도매시장 경매 수집 관제</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body class="viz-root">
+<header class="top">
+  <a class="brand" href="./" aria-label="auction-radar 처음으로">
+    <span class="logo" aria-hidden="true">AR</span>
+    <span class="brand-text"><strong>auction-radar</strong><small>전국 공영도매시장 경매 수집 관제</small></span>
+  </a>
+  <div class="status" id="status" data-level="none" role="status" aria-live="polite">
+    <span class="status-icon" aria-hidden="true"></span><span id="status-text">불러오는 중</span>
+  </div>
+  <div class="updated" id="updated"></div>
+</header>
+
+<main>
+  <section class="kpis" id="kpis" aria-label="요약"></section>
+
+  <section class="grid">
+    <article class="card" id="card-jobs">
+      <header><h2>수집 작업</h2><p class="hint">작업마다 간격이 따로 있고, 실패하면 그 작업만 간격을 두 배씩 늘립니다(최대 30분).</p></header>
+      <div class="body scroll"><table class="tbl" id="tbl-jobs"></table></div>
+    </article>
+
+    <article class="card" id="card-calls">
+      <header><h2>오늘 시간대별 API 호출</h2><p class="hint">KST 기준. 실패는 빨간 칸으로 위에 쌓입니다.</p></header>
+      <div class="body">
+        <div class="legend" id="legend-calls"></div>
+        <div class="chart" id="chart-calls"></div>
+        <details class="as-table"><summary>표로 보기</summary><div class="scroll short"><table class="tbl" id="tbl-calls"></table></div></details>
+      </div>
+    </article>
+
+    <article class="card" id="card-apis">
+      <header><h2>API별 응답 (오늘)</h2><p class="hint">응답 시간은 성공한 호출만. 예산은 API마다 하루 따로 셉니다.</p></header>
+      <div class="body scroll"><table class="tbl" id="tbl-apis"></table></div>
+    </article>
+
+    <article class="card" id="card-trades">
+      <header><h2>최근 24시간 낙찰 건수</h2><p class="hint">낙찰일시 기준, 한 시간 단위.</p></header>
+      <div class="body">
+        <div class="chart" id="chart-trades"></div>
+        <details class="as-table"><summary>표로 보기</summary><div class="scroll short"><table class="tbl" id="tbl-trades"></table></div></details>
+      </div>
+    </article>
+
+    <article class="card" id="card-rt">
+      <header><h2>실시간 경매 날짜별 상태</h2><p class="hint">2분마다 뒤에 붙은 행만(증분), 한 시간마다 그날 전체를 다시 받아(재동기화) 놓친 행이 없는지 셉니다.</p></header>
+      <div class="body scroll">
+        <table class="tbl" id="tbl-rt"></table>
+        <h3 class="sub">최근 24시간 많이 거래된 품목</h3>
+        <table class="tbl" id="tbl-items"></table>
+      </div>
+    </article>
+
+    <article class="card" id="card-settle">
+      <header><h2>정산정보 수집 현황 (최근 14일)</h2><p class="hint">칸 하나 = 그날 그 시장. 진할수록 행이 많습니다. 빈 점선 칸은 아직 받지 않은 곳입니다.</p></header>
+      <div class="body scroll"><div class="heat" id="heat-settle"></div></div>
+    </article>
+
+    <article class="card wide" id="card-log">
+      <header><h2>최근 호출 기록</h2><p class="hint">요청 조건만 남깁니다. 인증키는 기록하지 않습니다.</p></header>
+      <div class="body scroll"><table class="tbl" id="tbl-log"></table></div>
+    </article>
+
+    <article class="card" id="card-errors">
+      <header><h2>최근 오류</h2></header>
+      <div class="body scroll"><table class="tbl" id="tbl-errors"></table></div>
+    </article>
+  </section>
+</main>
+
+<footer class="foot">
+  자료: 공공데이터포털 · 한국농수산식품유통공사 전국 공영도매시장 실시간 경매정보·정산정보·코드표 (이용허락 제한 없음).
+  인증키는 서버의 root 전용 파일에만 있고 이 화면과 데이터 파일에는 들어가지 않습니다.
+  <span id="foot-settings"></span>
+</footer>
+<div class="tip" id="tip" role="tooltip" hidden></div>
+</body>
+</html>
