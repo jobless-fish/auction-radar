@@ -10,7 +10,7 @@ from pathlib import Path
 from .api import ApiError
 from .timeutil import kst_day, parse_kst
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
@@ -189,6 +189,120 @@ CREATE TABLE IF NOT EXISTS alarms (
     last_at      INTEGER NOT NULL,
     resolved_at  INTEGER
 );
+
+-- ---- 5단계: 가상 식당 체인 (매장·메뉴·판매·재고·발주는 모두 지어낸 데이터, 가격만 실제 경매가) ----
+-- 가상 POS 판매: 그날 매장·메뉴별 판매 그릇 수
+CREATE TABLE IF NOT EXISTS chain_sales (
+    day       TEXT NOT NULL,
+    store     TEXT NOT NULL,
+    menu      TEXT NOT NULL,
+    servings  INTEGER NOT NULL,
+    PRIMARY KEY (day, store, menu)
+);
+
+-- 재고 묶음(받은 날·마지막으로 쓸 수 있는 날별). 먼저 받은 것부터 쓰고, 기한이 지나면 버린다
+CREATE TABLE IF NOT EXISTS stock_lots (
+    id          INTEGER PRIMARY KEY,
+    store       TEXT NOT NULL,
+    item        TEXT NOT NULL,
+    received    TEXT NOT NULL,
+    expires     TEXT NOT NULL,
+    qty         REAL NOT NULL,     -- kg
+    unit_price  REAL,              -- 원/kg (매입가, 모르면 NULL)
+    order_id    INTEGER
+);
+CREATE INDEX IF NOT EXISTS stock_lots_item ON stock_lots (store, item, expires);
+
+-- 하루 재고 장부(매장·품목별): 시작·입고·사용·모자람·폐기·마감 (kg)
+CREATE TABLE IF NOT EXISTS stock_days (
+    day       TEXT NOT NULL,
+    store     TEXT NOT NULL,
+    item      TEXT NOT NULL,
+    open      REAL NOT NULL,
+    received  REAL NOT NULL,
+    used      REAL NOT NULL,
+    short     REAL NOT NULL,
+    waste     REAL NOT NULL,
+    waste_won REAL,
+    close     REAL NOT NULL,
+    PRIMARY KEY (day, store, item)
+);
+
+-- 발주 제안: 매장·주문일마다 하나. 사람이 승인해야만 주문이 된다
+CREATE TABLE IF NOT EXISTS proposals (
+    id           INTEGER PRIMARY KEY,
+    store        TEXT NOT NULL,
+    order_day    TEXT NOT NULL,
+    deliver_day  TEXT NOT NULL,
+    created_at   INTEGER NOT NULL,
+    deadline_at  INTEGER NOT NULL,
+    status       TEXT NOT NULL,     -- pending | approved | edited | rejected | expired
+    revision     INTEGER NOT NULL DEFAULT 1,
+    price_base   TEXT,              -- 값을 가져온 기준일(경매)
+    champion     TEXT,              -- 가격 신호를 낸 모델
+    decided_at   INTEGER,
+    decided_by   TEXT,
+    note         TEXT,
+    total        REAL,              -- 제안(또는 승인된) 금액, 원
+    fallback     TEXT,              -- 반려·만료 뒤 가상 점포가 한 일 (legacy)
+    UNIQUE (store, order_day)
+);
+CREATE INDEX IF NOT EXISTS proposals_status ON proposals (status, deadline_at);
+
+CREATE TABLE IF NOT EXISTS proposal_lines (
+    proposal_id  INTEGER NOT NULL,
+    item         TEXT NOT NULL,
+    on_hand      REAL NOT NULL,     -- 지금 재고
+    projected    REAL NOT NULL,     -- 받는 날 아침에 남아 있을 것(예상)
+    need         REAL NOT NULL,     -- 받는 날 쓸 것(예상)
+    safety       REAL NOT NULL,
+    extra        REAL NOT NULL,     -- 가격 신호로 앞당겨 사는 몫
+    suggested    REAL NOT NULL,
+    final        REAL,              -- 승인된 양(수정하면 그 값)
+    pack         REAL NOT NULL,
+    unit_price   REAL,              -- 원/kg (매입가)
+    signal       TEXT NOT NULL,     -- up | down | flat | none | stale
+    reason       TEXT NOT NULL,
+    PRIMARY KEY (proposal_id, item)
+);
+
+-- 실제로 낸 주문(가상): 승인된 제안, 또는 반려·만료 뒤 가상 점포의 예전 방식
+CREATE TABLE IF NOT EXISTS orders (
+    id           INTEGER PRIMARY KEY,
+    store        TEXT NOT NULL,
+    order_day    TEXT NOT NULL,
+    deliver_day  TEXT NOT NULL,
+    source       TEXT NOT NULL,     -- proposal | legacy | opening
+    proposal_id  INTEGER,
+    placed_at    INTEGER NOT NULL,
+    total        REAL,
+    received     INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS orders_deliver ON orders (received, deliver_day);
+
+CREATE TABLE IF NOT EXISTS order_lines (
+    order_id    INTEGER NOT NULL,
+    item        TEXT NOT NULL,
+    qty         REAL NOT NULL,
+    unit_price  REAL,
+    PRIMARY KEY (order_id, item)
+);
+
+-- 감사 로그: 덧붙이기만 한다(고치기·지우기는 트리거가 막는다). 행마다 앞 행의 해시를 이어 받아 끊기면 드러난다
+CREATE TABLE IF NOT EXISTS audit_log (
+    id      INTEGER PRIMARY KEY,
+    at      INTEGER NOT NULL,
+    actor   TEXT NOT NULL,
+    action  TEXT NOT NULL,
+    target  TEXT,
+    detail  TEXT NOT NULL,
+    prev    TEXT NOT NULL,
+    hash    TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit_log
+BEGIN SELECT RAISE(ABORT, 'audit_log는 덧붙이기만 합니다'); END;
+CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit_log
+BEGIN SELECT RAISE(ABORT, 'audit_log는 덧붙이기만 합니다'); END;
 
 -- 정산정보 수집 상태 (날짜 × 도매시장)
 CREATE TABLE IF NOT EXISTS settle_state (

@@ -72,12 +72,24 @@ def test_export_and_swap(fake, conn, settings, clock, tmp_path):
     out = tmp_path / "www" / "site"
     info = publish_site(conn, out, int(clock.t), settings, cadence_s=60)
     assert out.is_symlink() and info["health"] == "warn"
-    for page, script in (("index.html", "prices.js"), ("forecast.html", "forecast.js"), ("ops.html", "ops.js")):
+    for page, script in (("index.html", "prices.js"), ("forecast.html", "forecast.js"), ("orders.html", "orders.js"),
+                         ("ops.html", "ops.js")):
         html = (out / page).read_text()
         assert "Content-Security-Policy" in html and "script-src 'self'" in html and 'name="ar-cadence" content="60"' in html
         assert '<script src="common.js" defer></script>' in html and f'<script src="{script}" defer></script>' in html
-        assert 'href="./"' in html and 'href="forecast.html"' in html and 'href="ops.html"' in html  # 화면을 오가는 탭
-    for name in ("common.js", "ops.js", "prices.js", "forecast.js"):
+        assert 'href="./"' in html and 'href="forecast.html"' in html and 'href="orders.html"' in html  # 화면을 오가는 탭
+        assert 'href="ops.html"' in html
+    # 발주 화면: 공개는 읽기만(data-admin="0"), 관리자 화면은 같은 틀에서 경로·탭만 바꾼다
+    orders_html = (out / "orders.html").read_text()
+    assert 'data-admin="0"' in orders_html and "가상 식당 체인" in orders_html
+    admin = (out / "admin" / "index.html").read_text()
+    assert 'data-admin="1"' in admin and 'src="../orders.js"' in admin and 'href="../style.css"' in admin
+    assert '<a href="./" aria-current="page">승인</a>' in admin and 'href="../ops.html"' in admin
+    assert "Content-Security-Policy" in admin and "form-action 'none'" in admin
+    od = json.loads((out / "data" / "orders.json").read_text())
+    assert od["fictional"] is True and od["cadence_s"] == 60 and od["health"] == data_health(out)
+    assert "admin" not in od and "me" not in od  # 공개 데이터에는 관리자 표시가 없다
+    for name in ("common.js", "ops.js", "prices.js", "forecast.js", "orders.js"):
         js = (out / name).read_text()
         assert ".innerHTML" not in js and "insertAdjacentHTML" not in js and "eval(" not in js and "document.write" not in js
     data = json.loads((out / "data" / "ops.json").read_text())
@@ -108,9 +120,16 @@ def test_empty_db_still_renders(tmp_path, settings, clock):
     assert [i["level"] for i in pr["items"] if i["watch"]] == ["no_today"] * 15
     fc = json.loads((tmp_path / "s" / "data" / "forecast.json").read_text())
     assert fc["base"] is None and fc["next"] == [] and fc["alarms"] == []
+    od = json.loads((tmp_path / "s" / "data" / "orders.json").read_text())
+    assert od["current"] == [] and od["audit"] == [] and od["verify"]["n"] == 0 and info["pending"] == 0
+    assert (tmp_path / "s" / "admin" / "index.html").exists()
 
 
 def test_cli_site(tmp_path, clock, capsys):
     assert cli.main(["--db", str(tmp_path / "x.db"), "site", "--out", str(tmp_path / "w" / "site"), "--swap"], now=clock) == 0
     assert "상태 down" in capsys.readouterr().out
     assert (tmp_path / "w" / "site" / "data" / "ops.json").exists()
+
+
+def data_health(out):
+    return json.loads((out / "data" / "ops.json").read_text())["health"]

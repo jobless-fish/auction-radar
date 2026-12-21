@@ -252,6 +252,15 @@ class Collector:
         self.conn.execute("DELETE FROM model_events WHERE at < ?", (now - self.s.settle_retain_days * 86400,))
         self.conn.execute("DELETE FROM alarms WHERE resolved_at < ?", (now - self.s.settle_retain_days * 86400,))
         self.conn.execute("DELETE FROM models WHERE train_until < ? AND status != 'active'", (old,))
+        # 가상 체인: 판매·재고 장부·제안·주문. 감사 로그는 지우지 않는다(덧붙이기만)
+        before = self.conn.total_changes
+        self.conn.execute("DELETE FROM chain_sales WHERE day < ?", (old,))
+        self.conn.execute("DELETE FROM stock_days WHERE day < ?", (old,))
+        self.conn.execute("DELETE FROM proposal_lines WHERE proposal_id IN (SELECT id FROM proposals WHERE order_day < ?)", (old,))
+        self.conn.execute("DELETE FROM proposals WHERE order_day < ?", (old,))
+        self.conn.execute("DELETE FROM order_lines WHERE order_id IN (SELECT id FROM orders WHERE order_day < ? AND received = 1)", (old,))
+        self.conn.execute("DELETE FROM orders WHERE order_day < ? AND received = 1", (old,))
+        out["chain"] = self.conn.total_changes - before
         before = self.conn.total_changes
         self.conn.execute("DELETE FROM calls WHERE at < ?", (now - self.s.call_log_retain_days * 86400,))
         out["calls"] = self.conn.total_changes - before

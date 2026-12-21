@@ -16,10 +16,14 @@
 #      CPU 40%·메모리 300MB 상한과 낮은 우선순위로 같은 서버의 다른 서비스를 방해하지 않게 한다.
 #   5) Caddy: /etc/caddy/auction-radar.caddy를 두고 Caddyfile 끝에 import 한 줄을 붙인다.
 #      검사(caddy validate)를 통과할 때만 다시 읽고, 실패하면 원래대로 되돌린다. 허브 설정은 고치지 않는다.
+#   6) 발주 승인 화면(/admin/): --set-admin으로 관리자 이름과 비밀번호를 정했을 때만 켠다.
+#      비밀번호는 caddy hash-password로 암호화한 값만 /etc/auction-radar/admin(root만 읽음)에 두고, Caddy가 확인한다.
+#      승인 서버(auction-radar-admin)는 127.0.0.1에서만 받는다.
 #
 # 옵션
 #   --domain 주소   화면 주소 (기본: Caddyfile의 허브 주소 앞에 auction.을 붙인 것)
 #   --set-key       인증키를 다시 넣는다 (입력은 화면에 보이지 않는다. 비워 두면 키를 지운다)
+#   --set-admin     발주 승인 화면의 관리자 이름·비밀번호를 정한다 (비밀번호는 보이지 않게 두 번. 이름을 비우면 화면을 끈다)
 #   --no-autoupdate 자동 반영 타이머를 켜지 않는다
 #   --update        자동 반영이 부른다: 묻지 않고, 바뀐 것만 다시 설치한다
 #   --remove        서비스·Caddy 설정을 걷어 낸다 (DB와 코드는 남긴다). --purge를 더하면 모두 지운다
@@ -35,17 +39,20 @@ UNIT_DIR="${AR_UNIT_DIR:-/etc/systemd/system}"
 CADDYFILE="${AR_CADDYFILE:-/etc/caddy/Caddyfile}"
 SNIP="${AR_SNIPPET:-/etc/caddy/auction-radar.caddy}"
 TEST="${AR_TEST:-}"
+CADDY_BIN="${AR_CADDY:-caddy}"
+ADMIN_PORT="${AR_ADMIN_PORT:-18417}"
 AUSER=auctionradar
 PYVER=3.12
 UV_PIN="uv==0.13.15"
 PY="$BASE/venv/bin/python"
-UNITS="auction-radar.service auction-radar-site.service auction-radar-site.timer auction-radar-update.service auction-radar-update.timer"
+UNITS="auction-radar.service auction-radar-site.service auction-radar-site.timer auction-radar-update.service auction-radar-update.timer auction-radar-admin.service"
 
-MODE=setup DOMAIN="" SET_KEY="" AUTOUPDATE=on PURGE=""
+MODE=setup DOMAIN="" SET_KEY="" SET_ADMIN="" AUTOUPDATE=on PURGE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --domain) DOMAIN="${2:-}"; shift 2 ;;
     --set-key) SET_KEY=1; shift ;;
+    --set-admin) SET_ADMIN=1; shift ;;
     --no-autoupdate) AUTOUPDATE=off; shift ;;
     --update) MODE=update; shift ;;
     --remove) MODE=remove; shift ;;
@@ -119,6 +126,44 @@ step_key() {
   say "  인증키를 $ETC/env 에 넣었습니다 (root만 읽음). 받았으니 다시 붙여 넣지 마세요."
 }
 
+# 발주 승인 화면의 관리자: --set-admin일 때만 묻는다. 비밀번호는 보이지 않게 두 번 받고,
+# 명령줄 인자가 아니라 표준 입력으로 caddy hash-password에 넘겨 암호화한 값만 남긴다
+step_admin() {
+  [ -n "$SET_ADMIN" ] || return 0
+  [ -t 0 ] || die "--set-admin은 터미널에서 실행하세요"
+  local name="" pw="" pw2="" hash=""
+  say "발주 승인 화면의 관리자 이름 (영문 소문자·숫자·_- 2~20자. 공개 화면의 감사 로그에 결정한 사람으로 보입니다."
+  say "  비워 두면 관리자 화면을 끕니다):"
+  IFS= read -r name || name=""
+  if [ -z "$name" ]; then
+    rm -f "$ETC/admin"
+    say "  관리자 화면을 껐습니다 (/admin/ 은 '꺼져 있습니다'로 답합니다)."
+    return 0
+  fi
+  printf '%s' "$name" | grep -qE '^[a-z0-9_-]{2,20}$' || die "이름은 영문 소문자·숫자·_- 2~20자로 주세요"
+  say "비밀번호 (10자 이상, 화면에 보이지 않습니다):"
+  IFS= read -rs pw || pw=""
+  say ""
+  say "같은 비밀번호를 한 번 더:"
+  IFS= read -rs pw2 || pw2=""
+  say ""
+  if [ "$pw" != "$pw2" ]; then pw="" pw2=""; die "두 비밀번호가 다릅니다"; fi
+  pw2=""
+  if [ "${#pw}" -lt 10 ]; then pw=""; die "비밀번호가 너무 짧습니다 (10자 이상)"; fi
+  if ! command -v "$CADDY_BIN" >/dev/null 2>&1; then pw=""; die "caddy가 없어 비밀번호를 암호화하지 못합니다"; fi
+  hash=$(printf '%s\n' "$pw" | "$CADDY_BIN" hash-password 2>/dev/null | tail -1 | tr -d '\r')
+  pw=""
+  printf '%s' "$hash" | grep -qE '^(\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}|[A-Za-z0-9+/]{40,}={0,2})$' \
+    || die "caddy hash-password가 알 수 없는 값을 냈습니다"
+  (umask 077; printf '%s %s\n' "$name" "$hash" > "$ETC/admin.new") && mv "$ETC/admin.new" "$ETC/admin"
+  [ -n "$TEST" ] || chown root:root "$ETC/admin"
+  chmod 600 "$ETC/admin"
+  hash=""
+  say "  관리자 '$name'을(를) 정했습니다. 비밀번호는 암호화한 값만 $ETC/admin 에 둡니다(root만 읽음)."
+}
+
+admin_user() { [ -f "$ETC/admin" ] && awk 'NR==1 && NF==2 {print $1}' "$ETC/admin"; }
+
 # 전용 파이썬: 지금 커밋으로 아직 설치하지 않았을 때만 새로 만든다. 빈 DB로 화면 만들기까지 해 보고 바꿔 낀다
 step_venv() {
   local commit pins
@@ -162,7 +207,23 @@ step_venv() {
 }
 
 render() {  # 틀 파일의 @...@를 채운다
-  sed -e "s|@SRC@|$SRC|g" -e "s|@VAR@|$VAR|g" -e "s|@ETC@|$ETC|g" -e "s|@PY@|$PY|g" -e "s|@DOMAIN@|$DOMAIN|g" "$1"
+  sed -e "s|@SRC@|$SRC|g" -e "s|@VAR@|$VAR|g" -e "s|@ETC@|$ETC|g" -e "s|@PY@|$PY|g" -e "s|@DOMAIN@|$DOMAIN|g" \
+      -e "s|@ADMIN_PORT@|$ADMIN_PORT|g" "$1"
+}
+
+# Caddy 조각: 관리자가 있으면 #ON# 줄(비밀번호 확인·승인 서버로 넘기기), 없으면 #OFF# 줄(/admin/ 은 꺼짐)을 쓴다.
+# 비밀번호 지시어는 Caddy 2.8부터 basic_auth, 그 전에는 basicauth다
+render_caddy() {
+  local user="" hash="" word=basic_auth minor
+  if [ -f "$ETC/admin" ]; then read -r user hash _ < "$ETC/admin" || true; fi
+  if [ -n "$user" ] && [ -n "$hash" ]; then
+    minor=$("$CADDY_BIN" version 2>/dev/null | sed -nE 's/^v?2\.([0-9]+)\..*/\1/p' | head -1)
+    if [ -n "$minor" ] && [ "$minor" -lt 8 ]; then word=basicauth; fi
+    render "$SRC/deploy/server/caddy-auction-radar.caddy" | sed -e '/^#OFF#/d' -e 's/^#ON#//' \
+      -e "s|@AUTH@|$word|" -e "s|@ADMIN_USER@|$user|" -e "s|@ADMIN_HASH@|$hash|"
+  else
+    render "$SRC/deploy/server/caddy-auction-radar.caddy" | sed -e '/^#ON#/d' -e 's/^#OFF#//'
+  fi
 }
 
 step_units() {
@@ -179,6 +240,13 @@ step_units() {
   [ "$UNITS_CHANGED" = 1 ] && run_systemctl daemon-reload
   run_systemctl enable --now auction-radar.service auction-radar-site.timer >/dev/null 2>&1 \
     || die "서비스를 켜지 못했습니다: journalctl -u auction-radar 확인"
+  if [ -n "$(admin_user)" ]; then
+    run_systemctl enable --now auction-radar-admin.service >/dev/null 2>&1 \
+      || say "  승인 서버를 켜지 못했습니다: journalctl -u auction-radar-admin 확인"
+    if [ "$CODE_CHANGED" = 1 ] || [ "$UNITS_CHANGED" = 1 ]; then run_systemctl restart auction-radar-admin.service; fi
+  else
+    run_systemctl disable --now auction-radar-admin.service >/dev/null 2>&1 || true
+  fi
   if [ "$AUTOUPDATE" = on ]; then
     run_systemctl enable --now auction-radar-update.timer >/dev/null 2>&1 || say "  자동 반영 타이머를 켜지 못했습니다"
   elif [ "$MODE" = setup ]; then
@@ -198,19 +266,26 @@ step_caddy() {
   fi
   local tmp bak_cf="" bak_snip="" changed=0 line="import $SNIP"
   tmp=$(mktemp)
-  render "$SRC/deploy/server/caddy-auction-radar.caddy" > "$tmp"
+  render_caddy > "$tmp"
   if ! cmp -s "$tmp" "$SNIP"; then
-    if [ -f "$SNIP" ]; then bak_snip=$(mktemp); cp "$SNIP" "$bak_snip"; fi
+    if [ -f "$SNIP" ]; then bak_snip=$(mktemp); cp -p "$SNIP" "$bak_snip"; fi
     install -m 644 "$tmp" "$SNIP"; changed=1
   fi
   rm -f "$tmp"
+  # 암호화한 비밀번호가 든 조각은 Caddy(caddy 그룹)만 읽게 한다. 그룹이 없으면(Caddy가 root로 도는 설치) root만
+  if [ -n "$(admin_user)" ]; then
+    if [ -z "$TEST" ] && getent group caddy >/dev/null 2>&1; then chown root:caddy "$SNIP"; chmod 640 "$SNIP"
+    else chmod 600 "$SNIP"; fi
+  else
+    chmod 644 "$SNIP"
+  fi
   if ! grep -qxF "$line" "$CADDYFILE"; then
     bak_cf=$(mktemp); cp "$CADDYFILE" "$bak_cf"
     printf '\n%s\n' "$line" >> "$CADDYFILE"; changed=1
   fi
   if [ "$changed" = 0 ]; then CADDY_OK=ok; rm -f "$bak_cf" "$bak_snip"; return 0; fi
   local out=""
-  if [ -n "$TEST" ] || out=$(caddy validate --config "$CADDYFILE" --adapter caddyfile 2>&1); then
+  if [ -n "$TEST" ] || out=$("$CADDY_BIN" validate --config "$CADDYFILE" --adapter caddyfile 2>&1); then
     if [ -z "$TEST" ] && ! systemctl reload caddy; then
       CADDY_OK="Caddy 다시 읽기 실패: journalctl -u caddy 확인"
     else
@@ -218,7 +293,7 @@ step_caddy() {
     fi
   else
     if [ -n "$bak_cf" ]; then cp "$bak_cf" "$CADDYFILE"; fi
-    if [ -n "$bak_snip" ]; then cp "$bak_snip" "$SNIP"; else rm -f "$SNIP"; fi
+    if [ -n "$bak_snip" ]; then cp -p "$bak_snip" "$SNIP"; else rm -f "$SNIP"; fi
     CADDY_OK="설정 검사 실패로 되돌림(허브는 그대로): $(printf '%s' "$out" | grep -iE 'error' | tail -1 | cut -c1-200)"
   fi
   rm -f "$bak_cf" "$bak_snip"
@@ -255,6 +330,7 @@ main() {
   pick_domain
   step_dirs
   step_key
+  step_admin
   if ! step_venv; then
     [ -x "$PY" ] || die "$VENV_OK"
     say "  새 버전 설치는 실패해 지금 버전을 그대로 씁니다: $VENV_OK"
@@ -267,6 +343,9 @@ main() {
   say "  수집기: ${TEST:+(시험) }systemctl status auction-radar   기록: journalctl -u auction-radar -f"
   say "  인증키: $([ -f "$ETC/env" ] && echo "있음 ($ETC/env, root만 읽음)" || echo '없음 (--set-key로 넣으면 수집 시작)')"
   say "  화면 파일: $VAR/www/site (1분마다)   자동 반영: $AUTOUPDATE   Caddy: $CADDY_OK   파이썬: $VENV_OK"
+  local adm; adm=$(admin_user)
+  if [ -n "$adm" ]; then say "  발주 승인 화면: https://$DOMAIN/admin/ (관리자 $adm, 승인 서버 127.0.0.1:$ADMIN_PORT)"
+  else say "  발주 승인 화면: 꺼짐 (--set-admin으로 관리자를 정하면 켜집니다)"; fi
 }
 
 main

@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>auction-radar · 발주 (가상 식당 체인)</title>
+<link rel="stylesheet" href="style.css">
+<script src="common.js" defer></script>
+<script src="orders.js" defer></script>
+</head>
+<body class="viz-root" data-admin="0">
+<header class="top">
+  <a class="brand" href="./" aria-label="auction-radar 처음으로">
+    <span class="logo" aria-hidden="true">AR</span>
+    <span class="brand-text"><strong>auction-radar</strong><small>전국 공영도매시장 경매 시세</small></span>
+  </a>
+  <nav class="tabs" aria-label="화면 고르기">
+    <a href="./">오늘 시세</a>
+    <a href="forecast.html">예측</a>
+    <a href="orders.html" aria-current="page">발주</a>
+    <a href="ops.html">수집 운영</a>
+  </nav>
+  <div class="status" id="status" data-level="none" role="status" aria-live="polite">
+    <span class="status-icon" aria-hidden="true"></span><span id="status-text">불러오는 중</span>
+  </div>
+  <div class="updated" id="updated"></div>
+</header>
+
+<main>
+  <p class="fiction" id="fiction"><span class="fx">가상</span> 매장·메뉴·레시피·판매·재고·발주는 설명을 위해 지어낸 <strong>가상 식당 체인</strong>입니다. 가격만 실제 경매가(시세 집계)이고, 경매가가 없으면 금액은 비어 있습니다. <span id="fiction-admin"></span></p>
+  <section class="kpis" id="kpis" aria-label="요약"></section>
+
+  <section class="pgrid">
+    <article class="card tall" id="card-prop">
+      <header>
+        <h2>발주 제안 <small class="h-sub" id="p-sub"></small></h2>
+        <p class="hint" id="p-hint">매일 13시에 매장마다 내일 아침 받을 양을 제안합니다. 사람이 18시까지 승인해야만 주문이 됩니다.</p>
+        <div class="seg" role="tablist" aria-label="매장" id="seg-store"></div>
+      </header>
+      <div class="body scroll">
+        <div class="pmeta" id="p-meta"></div>
+        <table class="tbl prop" id="tbl-prop"></table>
+        <div class="decide" id="decide" hidden>
+          <label for="d-note">사유 <small>(수정·반려할 때 꼭)</small></label>
+          <input type="text" id="d-note" maxlength="200" autocomplete="off" placeholder="예: 주말 단체 예약으로 배추를 더 받음">
+          <div class="d-btns">
+            <button type="button" class="btn primary" id="btn-approve">승인</button>
+            <button type="button" class="btn" id="btn-reset">제안대로 되돌리기</button>
+            <button type="button" class="btn danger" id="btn-reject">반려</button>
+          </div>
+          <p class="d-msg" id="d-msg" role="alert"></p>
+        </div>
+        <p class="note" id="p-note"></p>
+      </div>
+    </article>
+
+    <article class="card tall" id="card-cost">
+      <header>
+        <h2>메뉴 원가 영향 <small class="h-sub" id="c-sub"></small></h2>
+        <p class="hint">한 그릇 원가 = 레시피의 품목 g × 경매가 × 유통 배율 + 고정 재료비(고기·쌀·양념 등). 원가율 = 원가 ÷ 판매가. 줄을 누르면 아래에 레시피와 추이가 보입니다.</p>
+      </header>
+      <div class="body scroll">
+        <table class="tbl price" id="tbl-cost"></table>
+        <h3 class="sub" id="m-title">원가율 추이</h3>
+        <div class="chart mid" id="chart-ratio" aria-label="고른 메뉴의 원가율 추이"></div>
+        <details class="as-table"><summary>표로 보기</summary><div class="scroll short"><table class="tbl" id="tbl-ratio"></table></div></details>
+        <h3 class="sub">레시피와 원가 구성 <small id="m-sub"></small></h3>
+        <table class="tbl recipe" id="tbl-recipe"></table>
+        <p class="note" id="c-note"></p>
+      </div>
+    </article>
+  </section>
+
+  <section class="grid fgrid">
+    <article class="card wide" id="card-audit">
+      <header>
+        <h2>감사 로그 <small class="h-sub" id="a-sub"></small></h2>
+        <p class="hint">제안·승인·수정·반려·만료·예전 방식 주문을 모두 남깁니다. 덧붙이기만 하고(DB가 고치기·지우기를 막음), 행마다 앞 행의 해시를 이어 받아 중간이 바뀌면 드러납니다.</p>
+      </header>
+      <div class="body scroll"><table class="tbl" id="tbl-audit"></table></div>
+    </article>
+
+    <article class="card" id="card-hist">
+      <header>
+        <h2>지난 결정 <small class="h-sub">최근 28일</small></h2>
+        <p class="hint" id="h-hint"></p>
+      </header>
+      <div class="body scroll"><table class="tbl" id="tbl-hist"></table></div>
+    </article>
+
+    <article class="card wide" id="card-stock">
+      <header>
+        <h2>재고 <small class="h-sub">지금 · kg (버티는 날)</small></h2>
+        <p class="hint">버티는 날 = 지금 재고 ÷ 지난 7일 하루 평균 사용량. 내일까지 기한이 끝나는 양은 따로 적습니다.</p>
+      </header>
+      <div class="body scroll"><table class="tbl" id="tbl-stock"></table></div>
+    </article>
+
+    <article class="card" id="card-rules">
+      <header>
+        <h2>정한 규칙</h2>
+        <p class="hint">제안·승인·마감이 어떻게 돌아가는지.</p>
+      </header>
+      <div class="body scroll"><ul class="feed rules" id="list-rules"></ul></div>
+    </article>
+  </section>
+</main>
+
+<footer class="foot">
+  자료: 공공데이터포털 · 한국농수산식품유통공사 전국 공영도매시장 실시간 경매정보·정산정보 (이용허락 제한 없음).
+  매장·메뉴·판매가·레시피·판매·재고·보관일·포장 단위·유통 배율은 모두 가상 설정이며, 실제 식당이나 회사와 관계없습니다.
+  <span id="foot-method"></span>
+</footer>
+<div class="tip" id="tip" role="tooltip" hidden></div>
+</body>
+</html>

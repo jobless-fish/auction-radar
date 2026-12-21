@@ -10,7 +10,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
-from . import db, forecast
+from . import db, forecast, orders
 from .api import KIND_LABEL, ApiError
 from .collect import Collector, make_client
 from .config import KEY_ENV, load_settings, service_key
@@ -147,6 +147,50 @@ def cmd_run(conn, s, *, once: bool, transport, now, sleep) -> int:
     return 0
 
 
+def cmd_orders(conn, a, now: int) -> int:
+    if a.ocmd == "run":
+        print("발주: " + orders.run(conn, now))
+        return 0
+    if a.ocmd == "verify":
+        v = orders.verify(conn)
+        if v["ok"]:
+            print(f"감사 로그 {v['n']}행: 해시 사슬 이상 없음 (마지막 {v['last']})")
+            return 0
+        print(f"감사 로그가 {v['broken_at']}번 행에서 끊겼습니다 (그 앞 {v['n']}행은 이상 없음)", file=sys.stderr)
+        return 5
+    if a.ocmd == "list":
+        snap = orders.snapshot(conn, now)
+        if not snap["current"]:
+            print("아직 제안이 없습니다 (가상 체인은 수집 루프의 발주 작업이 처음 돌 때 시작합니다)")
+            return 0
+        names = {s["id"]: s["name"] for s in snap["chain"]["stores"]}
+        for p in snap["current"]:
+            tot = f"{p['total']:,}원" if p["total"] is not None else "금액 모름"
+            print(f"P{p['id']} {names[p['store']]} {p['order_day']} 주문 → {p['deliver_day']} 받음 · "
+                  f"{orders.STATUS[p['status']]} · {tot} · 고친 판 {p['revision']}")
+            for ln in p["lines"]:
+                if ln["suggested"] > 0 or (ln["final"] or 0) > 0:
+                    fin = f" → {ln['final']:g}" if ln["final"] is not None and ln["final"] != ln["suggested"] else ""
+                    print(f"    {ln['item']} {ln['suggested']:g}kg{fin} · {ln['reason']}")
+        return 0
+    by = a.by or f"cli:{getpass.getuser()}"
+    changes = {}
+    for kv in getattr(a, "set", []) or []:
+        item, sep, val = kv.partition("=")
+        if not sep:
+            print(f"--set은 품목=kg 형식입니다: {kv}", file=sys.stderr)
+            return 2
+        changes[item.strip()] = val.strip()
+    try:
+        res = orders.decide(conn, a.id, "approve" if a.ocmd == "approve" else "reject", by, now,
+                            changes=changes or None, note=a.note)
+    except orders.DecisionError as e:
+        print(f"결정하지 못했습니다: {e}", file=sys.stderr)
+        return 3
+    print(f"P{res['id']}: {orders.STATUS[res['status']]}" + (f" · 주문 O{res['order']}" if res.get("order") else ""))
+    return 0
+
+
 def main(argv: list[str] | None = None, *, transport=None, now=time.time, sleep=time.sleep) -> int:
     try:
         return _main(argv, transport=transport, now=now, sleep=sleep)
@@ -174,11 +218,28 @@ def _main(argv: list[str] | None, *, transport, now, sleep) -> int:
     pr.add_argument("--date", type=_day, help="기준일 (기본: 어제)")
     sub.add_parser("purge", help="보관 기간이 지난 행을 지운다")
     sub.add_parser("forecast", help="예측·채점을 한 번 돌린다 (기준일 예측·정답 채점·재학습·챔피언 교체·경보)")
-    st = sub.add_parser("site", help="화면을 정적 파일(index.html·forecast.html·ops.html과 data/*.json)로 만든다")
+    st = sub.add_parser("site", help="화면을 정적 파일(index.html·forecast.html·orders.html·admin/·ops.html과 data/*.json)로 만든다")
     st.add_argument("--out", required=True, help="만들 폴더")
     st.add_argument("--swap", action="store_true", help="옆 폴더에 만든 뒤 링크만 바꿔 끼운다(서버에서 1분마다)")
     st.add_argument("--cadence", type=int, default=60, help="화면이 다시 읽는 간격(초)")
-    rn = sub.add_parser("run", help="상시 수집 루프 (코드표·실시간·정산·시세 집계·예측·정리를 각자 간격으로). SIGTERM이면 하던 일을 마치고 끝낸다")
+    od = sub.add_parser("orders", help="발주(가상 체인): 제안 보기·승인·수정·반려, 감사 로그 확인")
+    osub = od.add_subparsers(dest="ocmd", required=True)
+    osub.add_parser("run", help="발주 작업을 한 번 돌린다 (지난 날 마감·13시 제안·18시 마감)")
+    osub.add_parser("list", help="가장 최근 발주 제안")
+    oa = osub.add_parser("approve", help="제안 승인. --set 품목=kg 으로 고치면 수정 승인(사유 필요)")
+    oa.add_argument("id", type=int)
+    oa.add_argument("--set", action="append", default=[], metavar="품목=kg")
+    oa.add_argument("--note", default="", help="사유(수정할 때 필수)")
+    oa.add_argument("--by", help="결정한 사람 (기본: cli:계정이름)")
+    orj = osub.add_parser("reject", help="제안 반려(사유 필수)")
+    orj.add_argument("id", type=int)
+    orj.add_argument("--note", required=True)
+    orj.add_argument("--by")
+    osub.add_parser("verify", help="감사 로그의 해시 사슬을 처음부터 다시 계산해 확인")
+    ad = sub.add_parser("admin-serve", help="관리자 승인 서버 (127.0.0.1만, Caddy 비밀번호 뒤에서 /admin/api 를 받는다)")
+    ad.add_argument("--listen", default="127.0.0.1:18417")
+    ad.add_argument("--origin", required=True, help="사이트 주소, 예: https://auction.example.org (다른 곳에서 온 쓰기 요청은 거절)")
+    rn = sub.add_parser("run", help="상시 수집 루프 (코드표·실시간·정산·시세 집계·예측·발주·정리를 각자 간격으로). SIGTERM이면 하던 일을 마치고 끝낸다")
     rn.add_argument("--once", action="store_true", help="할 때가 된 작업을 한 번만 돌리고 끝낸다")
     a = p.parse_args(argv)
 
@@ -198,11 +259,19 @@ def _main(argv: list[str] | None, *, transport, now, sleep) -> int:
         print("예측: " + forecast.run(conn, t))
         return 0
 
+    if a.cmd == "orders":
+        return cmd_orders(conn, a, t)
+    if a.cmd == "admin-serve":
+        from .admin import serve
+
+        conn.close()
+        return serve(a.listen, s.db_path, a.origin)
+
     if a.cmd == "site":
         fn = publish_site if a.swap else export_site
         info = fn(conn, Path(a.out), t, s, cadence_s=a.cadence, db_path=s.db_path)
         print(f"화면: {a.out} · {info['bytes']:,}바이트 · 상태 {info['health']} · 시세 거래일 {info['day'] or '없음'}"
-              f" · 급등 {info['spike_up']}품목 · 예측 기준일 {info['forecast_base'] or '없음'}")
+              f" · 급등 {info['spike_up']}품목 · 예측 기준일 {info['forecast_base'] or '없음'} · 승인 대기 {info['pending']}건")
         return 0
     if a.cmd == "run":
         return cmd_run(conn, s, once=a.once, transport=transport, now=now, sleep=sleep)

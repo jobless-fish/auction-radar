@@ -1,0 +1,39 @@
+# deploy/server-setup.sh가 @...@를 채워 /etc/systemd/system/에 둔다. 직접 고치지 말고 이 틀을 고친다.
+# 발주 승인 서버: --set-admin으로 관리자를 정했을 때만 켠다. 이 컴퓨터 안(127.0.0.1)에서만 받는다.
+# 비밀번호 확인은 앞의 Caddy가 하고, 로그인한 이름을 X-AR-User로 넘긴다. 다른 주소에서 온 쓰기 요청은 거절한다.
+[Unit]
+Description=auction-radar 발주 승인 서버 (관리자 화면 /admin/api, 127.0.0.1에서만)
+After=network.target
+
+[Service]
+Type=simple
+User=auctionradar
+Group=auctionradar
+WorkingDirectory=@VAR@
+# 인증키 파일을 읽지 않는다(승인에는 키가 필요 없다). 밖으로 나가는 연결도 없다
+ExecStart="@PY@" -m auctionradar --db "@VAR@/db/auction.db" admin-serve --listen 127.0.0.1:@ADMIN_PORT@ --origin https://@DOMAIN@
+Restart=on-failure
+RestartSec=10
+Nice=5
+CPUQuota=20%
+MemoryHigh=100M
+MemoryMax=150M
+UMask=0022
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressAllow=localhost
+IPAddressDeny=any
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+ReadWritePaths=@VAR@
+
+[Install]
+WantedBy=multi-user.target

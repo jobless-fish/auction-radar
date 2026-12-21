@@ -42,6 +42,7 @@ class Settings:
     purge_every_s: int = 24 * 3600  # 보관 기간 지난 행 지우기
     rollup_every_s: int = 600  # 시세 집계(원본 행 수가 바뀐 날만 다시 모은다)
     forecast_every_s: int = 3600  # 예측·채점(기준일마다 한 번 예측, 정답이 들어오면 채점)
+    orders_every_s: int = 600  # 발주(가상 체인): 지난 날 마감, 13시 제안, 18시 마감
     # 실시간: 자정을 넘는 야간 경매가 있어 어제(정오 전까지)와 내일(18시부터) 날짜도 함께 본다
     poll_yesterday_until_h: int = 12
     poll_tomorrow_from_h: int = 18

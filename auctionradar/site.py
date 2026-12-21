@@ -2,6 +2,8 @@
 
 - index.html: 오늘 시세 (data/prices.json)
 - forecast.html: 예측·채점 (data/forecast.json)
+- orders.html: 발주(가상 식당 체인, 읽기 전용) (data/orders.json)
+- admin/index.html: 발주 승인(관리자). 웹 서버가 비밀번호로 막고, 데이터와 결정은 승인 서버(api/)가 맡는다
 - ops.html: 수집 운영 (data/ops.json)
 
 파이썬 프로그램을 밖에 열지 않는다. 1분마다 DB를 읽어 JSON을 굳히고, 화면(js)이 그것을 그린다.
@@ -20,14 +22,29 @@ from pathlib import Path
 from typing import Any
 
 from .config import Settings
-from . import forecast, prices
+from . import forecast, orders, prices
 from .ops import snapshot
 
 STATIC_DIR = Path(__file__).parent / "static"
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; "
        "font-src 'self'; base-uri 'none'; form-action 'none'")
-PAGES = ("index.html", "forecast.html", "ops.html")
-STATIC_FILES = ("common.js", "ops.js", "prices.js", "forecast.js", "style.css")
+PAGES = ("index.html", "forecast.html", "orders.html", "ops.html")
+ADMIN_PAGE = "admin/index.html"
+# 관리자 화면은 발주 화면(orders.html)을 그대로 쓰고, 이 바꿈만 한다(한 벌만 고치면 되게)
+ADMIN_SWAPS = (
+    ("<title>auction-radar · 발주 (가상 식당 체인)</title>", "<title>auction-radar · 발주 승인 (관리자)</title>"),
+    ('href="style.css"', 'href="../style.css"'),
+    ('src="common.js"', 'src="../common.js"'),
+    ('src="orders.js"', 'src="../orders.js"'),
+    ('data-admin="0"', 'data-admin="1"'),
+    ('<a class="brand" href="./"', '<a class="brand" href="../"'),
+    ('<a href="./">오늘 시세</a>', '<a href="../">오늘 시세</a>'),
+    ('<a href="forecast.html">', '<a href="../forecast.html">'),
+    ('<a href="orders.html" aria-current="page">발주</a>',
+     '<a href="../orders.html">발주</a>\n    <a href="./" aria-current="page">승인</a>'),
+    ('<a href="ops.html">', '<a href="../ops.html">'),
+)
+STATIC_FILES = ("common.js", "ops.js", "prices.js", "forecast.js", "orders.js", "style.css")
 
 
 def page_html(cadence_s: int, name: str = "index.html") -> str:
@@ -39,6 +56,15 @@ def page_html(cadence_s: int, name: str = "index.html") -> str:
              '\n<meta name="referrer" content="no-referrer">'
              f'\n<meta name="ar-cadence" content="{int(cadence_s)}">')
     return html.replace(marker, marker + extra, 1)
+
+
+def admin_html(cadence_s: int) -> str:
+    html = page_html(cadence_s, "orders.html")
+    for old, new in ADMIN_SWAPS:
+        if html.count(old) != 1:
+            raise RuntimeError(f"orders.html에서 관리자 화면용으로 바꿀 곳을 못 찾음: {old}")
+        html = html.replace(old, new, 1)
+    return html
 
 
 def export_site(conn: sqlite3.Connection, out: Path, now: int, s: Settings, *, cadence_s: int = 60,
@@ -55,17 +81,23 @@ def export_site(conn: sqlite3.Connection, out: Path, now: int, s: Settings, *, c
     fc = forecast.snapshot(conn, now)
     fc["cadence_s"] = cadence_s
     fc["health"] = data["health"]
+    od = orders.snapshot(conn, now)
+    od["cadence_s"] = cadence_s
+    od["health"] = data["health"]
     sizes = {}
-    for name, d in (("ops.json", data), ("prices.json", pr), ("forecast.json", fc)):
+    for name, d in (("ops.json", data), ("prices.json", pr), ("forecast.json", fc), ("orders.json", od)):
         body = json.dumps(d, ensure_ascii=False, separators=(",", ":"))
         (out / "data" / name).write_text(body, encoding="utf-8")
         sizes[name] = len(body.encode())
     for name in PAGES:
         (out / name).write_text(page_html(cadence_s, name), encoding="utf-8")
+    (out / "admin").mkdir()
+    (out / ADMIN_PAGE).write_text(admin_html(cadence_s), encoding="utf-8")
     for name in STATIC_FILES:
         shutil.copyfile(STATIC_DIR / name, out / name)
     return {"generated_at": now, "bytes": sum(sizes.values()), "health": data["health"]["level"],
-            "day": pr["day"]["date"], "spike_up": len(pr["summary"]["spike_up"]), "forecast_base": fc["base"]}
+            "day": pr["day"]["date"], "spike_up": len(pr["summary"]["spike_up"]), "forecast_base": fc["base"],
+            "pending": od["pending"]}
 
 
 def publish_site(conn: sqlite3.Connection, out: Path, *args: Any, **kwargs: Any) -> dict[str, Any]:
