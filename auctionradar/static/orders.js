@@ -121,7 +121,8 @@
     const editable = ADMIN && pending && now < p.deadline_at;
     const items = (k, v) => { const s = el("span", "pm"); s.append(document.createTextNode(`${k} `), el("strong", "", v)); return s; };
     meta.append(statusTag(p.status));
-    meta.append(items("금액", p.total === null || p.total === undefined ? "모름(경매가 없음)" : `${won(p.total)}원`));
+    const totalEl = items("금액", p.total === null || p.total === undefined ? "모름(경매가 없음)" : `${won(p.total)}원`);
+    meta.append(totalEl);
     if (pending) meta.append(items("마감", `${hm(p.deadline_at)} (${until(p.deadline_at, now)})`));
     meta.append(items("경매가 기준일", p.price_base ? dayWd(p.price_base) : "없음"));
     if (p.decided_by) meta.append(items("결정", `${p.decided_by} · ${mdhm(p.decided_at)}`));
@@ -135,6 +136,16 @@
       { t: "품목" }, { t: "지금 재고", num: true }, { t: "받는 날 남을", num: true }, { t: "쓸 양 + 안전", num: true },
       { t: "제안", num: true }, { t: editable ? "승인할 양" : "주문된 양", num: true }, { t: "원/kg", num: true }, { t: "금액", num: true },
     ];
+    const priced = p.lines.every((l) => l.unit_price !== null && l.unit_price !== undefined);
+    const qtyOf = (l) => Number(state.edits[l.item] ?? l.suggested);
+    // 수량을 고치면 그 줄의 금액과 전체 금액을 바로 다시 센다(보내기 전 확인용)
+    const retotal = () => {
+      if (!editable || !priced) return;
+      const sum = p.lines.reduce((a, l) => a + (Number.isFinite(qtyOf(l)) ? qtyOf(l) : 0) * l.unit_price, 0);
+      const strong = totalEl.querySelector("strong");
+      strong.textContent = edited(p).length && p.total !== null && p.total !== undefined
+        ? `${won(sum)}원 (제안 ${won(p.total)}원)` : `${won(sum)}원`;
+    };
     const rows = shown.map((l) => {
       const name = el("span", "item");
       name.append(document.createTextNode(l.item));
@@ -143,6 +154,7 @@
       if (l.signal === "stale") name.append(el("span", "sig muted", "시세 오래됨"));
       name.append(el("span", "why", l.reason));
       let fin;
+      let amountEl = null;
       if (editable) {
         const inp = el("input");
         inp.type = "number"; inp.min = "0"; inp.step = String(Math.min(l.pack, 0.5)); inp.inputMode = "decimal";
@@ -152,6 +164,8 @@
         inp.addEventListener("input", () => {
           state.edits[l.item] = inp.value;
           inp.classList.toggle("changed", Math.abs(Number(inp.value) - l.suggested) > 1e-9);
+          if (amountEl) amountEl.textContent = Number.isFinite(qtyOf(l)) ? won(qtyOf(l) * l.unit_price) : "-";
+          retotal();
           updateButtons(p);
         });
         fin = inp;
@@ -159,8 +173,9 @@
         const ordered = p.status === "approved" || p.status === "edited" ? l.final : p.fallback ? p.fallback.lines[l.item] || 0 : null;
         fin = ordered === null || ordered === undefined ? { t: "-" } : { t: kg(ordered), cls: ordered !== l.suggested ? "diff" : "" };
       }
-      const qty = editable ? Number(state.edits[l.item] ?? l.suggested) : (l.final ?? l.suggested);
-      const amount = l.unit_price === null || l.unit_price === undefined ? "-" : won(qty * l.unit_price);
+      const qty = editable ? qtyOf(l) : (l.final ?? l.suggested);
+      let amount = l.unit_price === null || l.unit_price === undefined ? "-" : won(qty * l.unit_price);
+      if (editable && amount !== "-") { amountEl = el("span", "", amount); amount = amountEl; }
       const r = [name, kg(l.on_hand), kg(l.projected), `${kg(l.need)} + ${kg(l.safety)}${l.extra ? ` + ${kg(l.extra)}` : ""}`,
         { t: kg(l.suggested), cls: l.suggested > 0 ? "strong" : "" }, fin, l.unit_price === null ? "-" : won(l.unit_price), amount];
       return r;
@@ -182,6 +197,7 @@
 
     if (editable) {
       $("decide").hidden = false;
+      retotal();
       updateButtons(p);
     }
   }
