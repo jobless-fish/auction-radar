@@ -196,7 +196,8 @@ def _main(argv: list[str] | None, *, transport, now, sleep) -> int:
     if a.cmd == "site":
         fn = publish_site if a.swap else export_site
         info = fn(conn, Path(a.out), t, s, cadence_s=a.cadence, db_path=s.db_path)
-        print(f"화면: {a.out} · {info['bytes']:,}바이트 · 상태 {info['health']}")
+        print(f"화면: {a.out} · {info['bytes']:,}바이트 · 상태 {info['health']} · 시세 거래일 {info['day'] or '없음'}"
+              f" · 급등 {info['spike_up']}품목")
         return 0
     if a.cmd == "run":
         return cmd_run(conn, s, once=a.once, transport=transport, now=now, sleep=sleep)

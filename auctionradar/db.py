@@ -10,7 +10,7 @@ from pathlib import Path
 from .api import ApiError
 from .timeutil import kst_day, parse_kst
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
@@ -103,6 +103,30 @@ CREATE TABLE IF NOT EXISTS rt_state (
     resync_count        INTEGER NOT NULL DEFAULT 0,
     missed_total        INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (trd_date, scope)
+);
+
+-- 시세 집계: 날짜 × 출처(rt = 낙찰 원본, settle = 정산정보) × 품목·품종 × 기준 단위(kg 또는 개·단 등)
+-- amount(원)와 base(기준 단위 물량)를 더해 두고, 원/kg = amount / base 로 읽는다. 원본이 지워져도 남는다.
+CREATE TABLE IF NOT EXISTS daily_items (
+    trd_date  TEXT NOT NULL,
+    src       TEXT NOT NULL,
+    lclsf_nm  TEXT NOT NULL,
+    mclsf_nm  TEXT NOT NULL,
+    sclsf_nm  TEXT NOT NULL,
+    basis     TEXT NOT NULL,
+    amount    REAL NOT NULL,
+    base      REAL NOT NULL,
+    n         INTEGER NOT NULL,
+    PRIMARY KEY (trd_date, src, lclsf_nm, mclsf_nm, sclsf_nm, basis)
+);
+
+-- 집계한 때의 원본 행 수. 원본 행 수가 바뀐 날만 다시 모은다
+CREATE TABLE IF NOT EXISTS rollup_state (
+    trd_date  TEXT NOT NULL,
+    src       TEXT NOT NULL,
+    src_rows  INTEGER NOT NULL,
+    at        INTEGER NOT NULL,
+    PRIMARY KEY (trd_date, src)
 );
 
 -- 정산정보 수집 상태 (날짜 × 도매시장)

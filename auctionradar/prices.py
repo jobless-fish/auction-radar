@@ -1,0 +1,406 @@
+"""시세: 낙찰 원본·정산정보를 품목별 하루 가격(원/kg 등)으로 모으고, 오늘 흐름·평소 대비·급등을 계산한다.
+
+가격을 세는 방법
+- 낙찰 한 건: 낙찰가는 포장 하나(단량) 값, 수량은 포장 개수, 단위물량·단위는 포장 하나의 양으로 본다.
+  원/kg = 낙찰가 ÷ (포장 하나의 kg). 하루 값은 물량으로 가중한 평균 Σ(낙찰가×수량) ÷ Σ(kg×수량).
+- 정산정보 한 행: 평균가는 포장 하나 값, 총가격 ÷ 평균가 = 포장 개수로 보고 같은 식으로 가중 평균을 낸다.
+- kg으로 바꿀 수 없는 단위(개·단·속 등)는 그 단위 그대로(원/개) 따로 모은다. 품목마다 가장 많이 쓰인 단위 하나로만 비교한다.
+- 이상값: 같은 날·같은 품목·같은 단위에서 단가 중앙값의 5배를 넘거나 1/5에 못 미치는 행은 뺀다(입력 실수 등). 뺀 수는 센다.
+- 지난 날은 정산정보를 먼저 쓰고(확정 값), 없으면 낙찰 원본 집계를 쓴다. 오늘은 낙찰 원본으로 계산한 잠정 값이다.
+- 낙찰가가 포장 하나 값이라는 가정 등은 실데이터가 들어오면 "같은 날 정산과 낙찰 집계 대조"(check)로 확인한다.
+
+지난 날 집계(daily_items)는 수집기의 '시세 집계' 작업이 원본 행 수가 바뀐 날만 다시 만든다.
+화면 데이터(snapshot)는 1분마다 오늘 원본과 지난 날 집계만 읽는다.
+"""
+
+from __future__ import annotations
+
+import math
+import sqlite3
+from collections import defaultdict
+from dataclasses import dataclass
+from statistics import median
+
+from .timeutil import kst_day, shift_day
+
+# 관심 품목: 가상 식당 체인의 핵심 식자재(목록은 가상). (보일 이름, 품목(중분류) 이름, 품종(소분류)에 들어 있어야 할 말들)
+# 품종 조건이 없으면 그 품목 전체. 실데이터의 이름 붙임을 확인하기 전이라 잠정 묶음이다(README 참고).
+WATCH: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("배추", "배추", ()),
+    ("무", "무", ()),
+    ("양파", "양파", ()),
+    ("대파", "파", ("대파",)),
+    ("마늘", "마늘", ()),
+    ("감자", "감자", ()),
+    ("당근", "당근", ()),
+    ("애호박", "호박", ("애호박",)),
+    ("오이", "오이", ()),
+    ("양배추", "양배추", ()),
+    ("청양고추", "고추", ("청양",)),
+    ("상추", "상추", ()),
+    ("깻잎", "깻잎", ()),
+    ("시금치", "시금치", ()),
+    ("새송이", "새송이", ()),
+)
+
+ROLLUP_DAYS = 45  # 집계를 다시 볼 기간(달력 일). 차트 28거래일 + 평소 7거래일을 넉넉히 덮는다
+SERIES_DAYS = 28  # 추이 차트(거래일)
+USUAL_DAYS = 7  # 평소 = 직전 7거래일 하루 값의 중앙값
+MIN_USUAL_DAYS = 3  # 이보다 적으면 평소를 내지 않는다
+MIN_TODAY_TRADES = 5  # 오늘 낙찰이 이보다 적으면 "데이터 부족"
+MOVE = 0.05  # ±5% 넘으면 상승·하락
+SPIKE = 0.20  # ±20% 넘고
+SPIKE_Z = 2.0  # 평소 흔들림(σ)의 2배를 넘으면 급등·급락 (σ를 모르면 %만 본다)
+MIN_SIGMA_DIFFS = 5  # σ를 낼 최소 날짜 간 변화 수
+OUTLIER = 5.0
+FLOW_BUCKET_S = 900  # 오늘 흐름: 15분 단위
+TOP_OTHER = 15  # 관심 품목 밖에서 많이 거래된 품목 수
+TOP_MARKETS = 8
+NEXT_DAY_SHARE = 0.10  # 가장 새 거래일 낙찰이 그 전날의 10%도 안 되면(막 시작) 그 전날을 보여 준다
+
+
+# ---- 단위와 단가 -----------------------------------------------------------
+def basis_of(unit_nm: str | None) -> tuple[str, float] | None:
+    """단위 이름 -> (기준 단위, 배수). kg·g·톤은 kg으로, 나머지는 그 이름 그대로."""
+    raw = (unit_nm or "").strip()
+    u = raw.lower().replace(" ", "")
+    if u in ("kg", "킬로그램", "키로", "키로그램"):
+        return ("kg", 1.0)
+    if u in ("g", "그램"):
+        return ("kg", 0.001)
+    if u in ("t", "톤", "ton"):
+        return ("kg", 1000.0)
+    if not u:
+        return None
+    return (raw, 1.0)
+
+
+@dataclass
+class Point:
+    l: str
+    m: str
+    s: str
+    basis: str
+    unit: float  # 원 / 기준 단위
+    amount: float  # 원
+    base: float  # 기준 단위 물량
+    market: str = ""
+    at: int | None = None
+
+
+def _pack(unit_nm: str | None, unit_qty: float | None) -> tuple[str, float] | None:
+    b = basis_of(unit_nm)
+    if b is None or not unit_qty or unit_qty <= 0:
+        return None
+    return b[0], unit_qty * b[1]
+
+
+def trade_point(r: sqlite3.Row) -> Point | None:
+    price = r["price"]
+    if not price or price <= 0:
+        return None
+    pk = _pack(r["unit_nm"], r["unit_qty"])
+    if pk is None:
+        return None
+    basis, per = pk
+    q = r["qty"] if r["qty"] and r["qty"] > 0 else 1.0
+    return Point(r["lclsf_nm"] or "", r["mclsf_nm"] or "", r["sclsf_nm"] or "", basis, price / per, price * q, per * q,
+                 r["market_nm"] or "", r["scsbd_at"])
+
+
+def settle_point(r: sqlite3.Row) -> Point | None:
+    avg = r["avgprc"]
+    if not avg or avg <= 0:
+        return None
+    pk = _pack(r["unit_nm"], r["unit_qty"])
+    if pk is None:
+        return None
+    basis, per = pk
+    tot = r["totprc"]
+    pkgs = tot / avg if tot and tot > 0 else 1.0
+    return Point(r["lclsf_nm"] or "", r["mclsf_nm"] or "", r["sclsf_nm"] or "", basis, avg / per, avg * pkgs, per * pkgs)
+
+
+def drop_outliers(points: list[Point]) -> tuple[list[Point], int]:
+    """같은 (품목·품종·단위)에서 단가 중앙값의 5배 초과·1/5 미만을 뺀다. 5행 미만이면 그대로 둔다."""
+    groups: dict[tuple, list[Point]] = defaultdict(list)
+    for p in points:
+        groups[(p.l, p.m, p.s, p.basis)].append(p)
+    kept: list[Point] = []
+    dropped = 0
+    for g in groups.values():
+        if len(g) < 5:
+            kept.extend(g)
+            continue
+        med = median(p.unit for p in g)
+        for p in g:
+            if med / OUTLIER <= p.unit <= med * OUTLIER:
+                kept.append(p)
+            else:
+                dropped += 1
+    return kept, dropped
+
+
+# ---- 지난 날 집계 -----------------------------------------------------------
+TRADE_SQL = ("SELECT lclsf_nm, mclsf_nm, sclsf_nm, market_nm, scsbd_at, price, qty, unit_qty, unit_nm "
+             "FROM trades WHERE trd_date = ?")
+SETTLE_SQL = "SELECT lclsf_nm, mclsf_nm, sclsf_nm, totprc, avgprc, unit_qty, unit_nm FROM settlements WHERE trd_date = ?"
+
+
+def _rollup_day(conn: sqlite3.Connection, day: str, src: str) -> int:
+    if src == "rt":
+        pts = [p for r in conn.execute(TRADE_SQL, (day,)) if (p := trade_point(r))]
+    else:
+        pts = [p for r in conn.execute(SETTLE_SQL, (day,)) if (p := settle_point(r))]
+    kept, _ = drop_outliers(pts)
+    acc: dict[tuple, list[float]] = defaultdict(lambda: [0.0, 0.0, 0])
+    for p in kept:
+        a = acc[(p.l, p.m, p.s, p.basis)]
+        a[0] += p.amount
+        a[1] += p.base
+        a[2] += 1
+    conn.execute("DELETE FROM daily_items WHERE trd_date = ? AND src = ?", (day, src))
+    conn.executemany(
+        "INSERT INTO daily_items (trd_date, src, lclsf_nm, mclsf_nm, sclsf_nm, basis, amount, base, n) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [(day, src, k[0], k[1], k[2], k[3], v[0], v[1], int(v[2])) for k, v in acc.items() if v[1] > 0],
+    )
+    return len(pts) - len(kept)
+
+
+def rollup(conn: sqlite3.Connection, now: float) -> str:
+    """원본 행 수가 바뀐 날만 다시 모은다. 원본이 보관 기간으로 지워진 날의 집계는 그대로 둔다."""
+    start = shift_day(kst_day(now), -ROLLUP_DAYS)
+    done = {(r[0], r[1]): r[2] for r in conn.execute("SELECT trd_date, src, src_rows FROM rollup_state WHERE trd_date >= ?", (start,))}
+    redo = []
+    for src, table in (("rt", "trades"), ("settle", "settlements")):
+        for day, cnt in conn.execute(f"SELECT trd_date, COUNT(*) FROM {table} WHERE trd_date >= ? GROUP BY trd_date", (start,)):
+            if cnt and done.get((day, src)) != cnt:
+                redo.append((day, src, cnt))
+    dropped = 0
+    for day, src, cnt in redo:
+        dropped += _rollup_day(conn, day, src)
+        conn.execute(
+            "INSERT INTO rollup_state (trd_date, src, src_rows, at) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT (trd_date, src) DO UPDATE SET src_rows = excluded.src_rows, at = excluded.at",
+            (day, src, cnt, int(now)),
+        )
+        conn.commit()
+    if not redo:
+        return "바뀐 날 없음"
+    rt = sum(1 for r in redo if r[1] == "rt")
+    return f"다시 모은 날 {len(redo)}개 (낙찰 {rt} · 정산 {len(redo) - rt}) · 이상값 {dropped:,}행 뺌"
+
+
+# ---- 품목 묶기 ----------------------------------------------------------------
+def item_key(m: str, s: str) -> tuple[str, str, bool] | None:
+    """(키, 보일 이름, 관심 품목인지). 관심 품목이 아니면 품목(중분류) 이름으로 묶는다."""
+    for label, mm, subs in WATCH:
+        if m == mm and (not subs or any(x in s for x in subs)):
+            return f"w:{label}", label, True
+        if subs and (m == label or s == label):  # 품목 이름이 바로 '대파'처럼 오는 경우
+            return f"w:{label}", label, True
+        if not subs and s == label and m != label:  # 예: 버섯 > 새송이
+            return f"w:{label}", label, True
+    if not m:
+        return None
+    return f"g:{m}", m, False
+
+
+# ---- 화면 데이터 --------------------------------------------------------------
+def _choose_day(counts: list[tuple[str, int]]) -> tuple[str | None, dict | None]:
+    if not counts:
+        return None, None
+    latest, n_latest = counts[-1]
+    if len(counts) >= 2:
+        prev, n_prev = counts[-2]
+        if n_latest < n_prev * NEXT_DAY_SHARE:
+            return prev, {"date": latest, "trades": n_latest}
+    return latest, None
+
+
+def _wavg(amount: float, base: float) -> float | None:
+    return amount / base if base > 0 else None
+
+
+def _quantile(sorted_vals: list[float], q: float) -> float:
+    if len(sorted_vals) == 1:
+        return sorted_vals[0]
+    pos = (len(sorted_vals) - 1) * q
+    lo = math.floor(pos)
+    hi = min(lo + 1, len(sorted_vals) - 1)
+    return sorted_vals[lo] + (sorted_vals[hi] - sorted_vals[lo]) * (pos - lo)
+
+
+def _sigma(prices: list[float]) -> float | None:
+    """날짜 간 로그 변화의 흔들림(MAD×1.4826)."""
+    diffs = [math.log(b / a) for a, b in zip(prices, prices[1:]) if a > 0 and b > 0]
+    if len(diffs) < MIN_SIGMA_DIFFS:
+        return None
+    mid = median(diffs)
+    return 1.4826 * median(abs(d - mid) for d in diffs) or None
+
+
+def classify(today_n: int, change: float | None, sigma: float | None, has_today: bool, has_usual: bool) -> str:
+    if not has_today:
+        return "no_today"
+    if not has_usual or change is None:
+        return "no_usual"
+    if today_n < MIN_TODAY_TRADES:
+        return "thin"
+    z = abs(math.log1p(change)) / sigma if sigma else None
+    big = abs(change) >= SPIKE and (z is None or z >= SPIKE_Z)
+    if change >= MOVE:
+        return "spike_up" if big else "up"
+    if change <= -MOVE:
+        return "spike_down" if big else "down"
+    return "flat"
+
+
+def _r(v: float | None, nd: int = 1) -> float | None:
+    return None if v is None else round(v, nd)
+
+
+def snapshot(conn: sqlite3.Connection, now: int) -> dict:
+    today = kst_day(now)
+    counts = [(r[0], r[1]) for r in conn.execute(
+        "SELECT trd_date, COUNT(*) FROM trades WHERE trd_date BETWEEN ? AND ? GROUP BY trd_date ORDER BY trd_date",
+        (shift_day(today, -10), shift_day(today, 1)))]
+    cur, nxt = _choose_day(counts)
+    anchor = cur or today
+
+    # 오늘(고른 거래일) 낙찰 원본
+    live, dropped = drop_outliers([p for r in conn.execute(TRADE_SQL, (cur,)) if (p := trade_point(r))]) if cur else ([], 0)
+    day_rows = dict(counts).get(cur, 0) if cur else 0
+    ats = [p.at for p in live if p.at]
+
+    # 지난 날 집계: hist[key][basis][day][src] = [amount, base, n]
+    hist: dict = defaultdict(lambda: defaultdict(lambda: defaultdict(dict)))
+    labels: dict[str, tuple[str, bool]] = {}
+    lclsf: dict[str, str] = {}
+    trading_days: set[str] = set()
+    for r in conn.execute(
+        "SELECT trd_date, src, lclsf_nm, mclsf_nm, sclsf_nm, basis, amount, base, n FROM daily_items "
+        "WHERE trd_date >= ? AND trd_date < ?", (shift_day(anchor, -ROLLUP_DAYS * 2), anchor)):
+        k = item_key(r["mclsf_nm"], r["sclsf_nm"])
+        if not k:
+            continue
+        key, label, watch = k
+        labels[key] = (label, watch)
+        lclsf.setdefault(key, r["lclsf_nm"])
+        cell = hist[key][r["basis"]][r["trd_date"]].setdefault(r["src"], [0.0, 0.0, 0])
+        cell[0] += r["amount"]
+        cell[1] += r["base"]
+        cell[2] += r["n"]
+        trading_days.add(r["trd_date"])
+    days = sorted(trading_days)[-SERIES_DAYS:]
+    usual_days = days[-USUAL_DAYS:]
+
+    live_by: dict = defaultdict(lambda: defaultdict(list))
+    for p in live:
+        k = item_key(p.m, p.s)
+        if not k:
+            continue
+        key, label, watch = k
+        labels[key] = (label, watch)
+        lclsf.setdefault(key, p.l)
+        live_by[key][p.basis].append(p)
+
+    def build(key: str) -> dict:
+        label, watch = labels.get(key, (key[2:], key.startswith("w:")))
+        # 기준 단위: 지난 날과 오늘을 통틀어 행이 가장 많은 단위
+        use: dict[str, int] = defaultdict(int)
+        for b, per_day in hist[key].items():
+            for cells in per_day.values():
+                use[b] += max(c[2] for c in cells.values())
+        for b, pts in live_by[key].items():
+            use[b] += len(pts)
+        basis = max(use, key=lambda b: use[b]) if use else "kg"
+        per_day = hist[key].get(basis, {})
+
+        series, check = [], None
+        for d in days:
+            cells = per_day.get(d)
+            if not cells:
+                continue
+            src = "settle" if "settle" in cells else "rt"
+            a, b, n = cells[src]
+            p = _wavg(a, b)
+            if p is not None:
+                series.append({"d": d, "p": _r(p), "src": src, "n": n})
+            if "settle" in cells and "rt" in cells and cells["rt"][2] >= MIN_TODAY_TRADES:
+                rp, sp = _wavg(*cells["rt"][:2]), _wavg(*cells["settle"][:2])
+                if rp and sp:
+                    check = {"day": d, "rt": _r(rp), "settle": _r(sp), "diff": round(rp / sp - 1, 4)}
+        by_day = {x["d"]: x["p"] for x in series}
+        usual_vals = [by_day[d] for d in usual_days if d in by_day]
+        usual = None
+        if len(usual_vals) >= MIN_USUAL_DAYS:
+            usual = {"price": _r(median(usual_vals)), "days": len(usual_vals), "from": usual_days[0], "to": usual_days[-1]}
+        sigma = _sigma([x["p"] for x in series])
+
+        pts = live_by[key].get(basis, [])
+        today_d = None
+        flow, markets = [], []
+        if pts:
+            amt = sum(p.amount for p in pts)
+            base = sum(p.base for p in pts)
+            tat = [p.at for p in pts if p.at]
+            today_d = {"price": _r(_wavg(amt, base)), "n": len(pts), "base": round(base, 1),
+                       "first_at": min(tat) if tat else None, "last_at": max(tat) if tat else None}
+            buckets: dict[int, list[Point]] = defaultdict(list)
+            for p in pts:
+                if p.at:
+                    buckets[p.at - p.at % FLOW_BUCKET_S].append(p)
+            for t in sorted(buckets):
+                g = buckets[t]
+                u = sorted(p.unit for p in g)
+                flow.append({"t": t, "p": _r(_wavg(sum(p.amount for p in g), sum(p.base for p in g))), "n": len(g),
+                             "lo": _r(_quantile(u, 0.25)), "hi": _r(_quantile(u, 0.75))})
+            mk: dict[str, list[float]] = defaultdict(lambda: [0.0, 0.0, 0])
+            for p in pts:
+                c = mk[p.market or "(시장 이름 없음)"]
+                c[0] += p.amount
+                c[1] += p.base
+                c[2] += 1
+            for name, (a, b, n) in sorted(mk.items(), key=lambda kv: -kv[1][1])[:TOP_MARKETS]:
+                markets.append({"name": name, "p": _r(_wavg(a, b)), "n": n, "share": round(b / base, 4) if base else None})
+            series.append({"d": cur, "p": today_d["price"], "src": "live", "n": len(pts)})
+
+        change = None
+        if today_d and usual and usual["price"]:
+            change = round(today_d["price"] / usual["price"] - 1, 4)
+        level = classify(today_d["n"] if today_d else 0, change, sigma, today_d is not None, usual is not None)
+        return {"key": key, "label": label, "watch": watch, "group": lclsf.get(key) or "", "basis": basis,
+                "today": today_d, "usual": usual, "change": change, "sigma": _r(sigma, 4), "level": level,
+                "series": series, "flow": flow, "markets": markets, "check": check}
+
+    items = [build(f"w:{label}") for label, _, _ in WATCH]
+    others = [k for k in live_by if not k.startswith("w:")]
+    if others:
+        others.sort(key=lambda k: -sum(len(v) for v in live_by[k].values()))
+    else:  # 오늘 낙찰이 없으면 지난 날 물량으로
+        others = sorted((k for k in hist if not k.startswith("w:")),
+                        key=lambda k: -sum(c.get("rt", c.get("settle", [0, 0, 0]))[2] for per in hist[k].values() for c in per.values()))
+    items += [build(k) for k in others[:TOP_OTHER]]
+
+    state = None
+    if cur:
+        state = "진행 중" if ats and now - max(ats) < 3600 else "마감"
+    lv = [i for i in items if i["watch"]]
+    return {
+        "generated_at": now,
+        "day": {"date": cur, "state": state, "first_at": min(ats) if ats else None, "last_at": max(ats) if ats else None,
+                "trades": day_rows, "used": len(live), "dropped": dropped, "next": nxt},
+        "summary": {
+            "watch": len(lv),
+            "compared": sum(1 for i in lv if i["change"] is not None and i["level"] != "thin"),
+            "spike_up": [i["label"] for i in items if i["level"] == "spike_up"],
+            "spike_down": [i["label"] for i in items if i["level"] == "spike_down"],
+            "history_days": len(days),
+        },
+        "items": items,
+        "method": {"usual_days": USUAL_DAYS, "min_usual_days": MIN_USUAL_DAYS, "series_days": SERIES_DAYS,
+                   "move": MOVE, "spike": SPIKE, "spike_z": SPIKE_Z, "min_trades": MIN_TODAY_TRADES,
+                   "outlier": OUTLIER, "bucket_min": FLOW_BUCKET_S // 60},
+    }

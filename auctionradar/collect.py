@@ -242,6 +242,10 @@ class Collector:
         self.conn.execute("DELETE FROM settlements WHERE trd_date < ?", (shift_day(today, -self.s.settle_retain_days),))
         out["settlements"] = self.conn.total_changes - before
         before = self.conn.total_changes
+        self.conn.execute("DELETE FROM daily_items WHERE trd_date < ?", (shift_day(today, -self.s.settle_retain_days),))
+        self.conn.execute("DELETE FROM rollup_state WHERE trd_date < ?", (shift_day(today, -self.s.settle_retain_days),))
+        out["daily_items"] = self.conn.total_changes - before
+        before = self.conn.total_changes
         self.conn.execute("DELETE FROM calls WHERE at < ?", (now - self.s.call_log_retain_days * 86400,))
         out["calls"] = self.conn.total_changes - before
         self.conn.commit()

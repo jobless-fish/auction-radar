@@ -22,7 +22,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, fields
 
-from . import db
+from . import db, prices
 from .api import KIND_LABEL, ApiError
 from .collect import Collector
 from .config import Settings
@@ -105,6 +105,7 @@ class Runner:
             Job("codes", "코드표", settings.codes_every_s, self._codes, api="codes"),
             Job("realtime", "실시간 경매", settings.poll_every_s, self._realtime, api="realtime"),
             Job("settle", "정산정보", settings.settle_every_s, self._settle, api="settle"),
+            Job("rollup", "시세 집계", settings.rollup_every_s, self._rollup),
             Job("purge", "정리", settings.purge_every_s, self._purge),
         ]
         self._restore(load_status(conn))
@@ -170,9 +171,12 @@ class Runner:
         new += sum(r.new for r in filled)
         return f"최근 {self.s.settle_refresh_days}일 {refreshed}쌍 다시 · 지난날 {len(filled)}쌍 채움 · 새 행 {new:,}"
 
+    def _rollup(self) -> str:
+        return prices.rollup(self.conn, self._now())
+
     def _purge(self) -> str:
         out = self.col.purge()  # type: ignore[union-attr]
-        names = {"trades": "낙찰", "settlements": "정산", "calls": "호출 기록"}
+        names = {"trades": "낙찰", "settlements": "정산", "daily_items": "시세 집계", "calls": "호출 기록"}
         return "지움: " + ", ".join(f"{names.get(k, k)} {v:,}행" for k, v in out.items())
 
     # ---- 돌리기 -----------------------------------------------------------
