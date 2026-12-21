@@ -13,7 +13,7 @@ from . import db
 from .api import KIND_LABEL, ApiError
 from .collect import Collector, make_client
 from .config import KEY_ENV, load_settings, service_key
-from .probe import PROBE_RETRY_WAITS_S, PROBE_TIMEOUT_S, Progress, run_probe
+from .probe import PROBE_RETRY_WAITS_S, PROBE_TIMEOUT_S, ProbeStopped, Progress, run_probe
 from .timeutil import kst_day, kst_iso, valid_day
 
 log = logging.getLogger("auction-radar")
@@ -181,6 +181,16 @@ def _main(argv: list[str] | None, *, transport, now, sleep) -> int:
         elif a.cmd == "probe":
             run_probe(client, day=a.date, now=t, timeout_s=s.timeout_s)
             print(f"({progress.summary()})")  # type: ignore[union-attr]
+    except ProbeStopped as e:
+        print(f"({progress.summary()})")  # type: ignore[union-attr]
+        print(
+            f"멈춤: {e}.\n"
+            "인증키 문제였다면 포털 관문이 1초 안에 '등록되지 않은 서비스키' 같은 오류를 돌려줍니다. "
+            "응답 없이 시간만 넘었다면 키는 관문을 통과했고, 그 뒤의 데이터 서버(농수산식품유통공사)가 "
+            "지금 답하지 않는 것으로 보입니다. 시간을 두고 다시 실행해 보세요.",
+            file=sys.stderr,
+        )
+        return 4
     except ApiError as e:
         print(f"멈춤: {e}", file=sys.stderr)
         return 3
