@@ -14,7 +14,7 @@ import os
 import sqlite3
 from statistics import median
 
-from .api import KIND_LABEL, KIND_SHORT
+from .api import KIND_SHORT
 from .config import Settings
 from .runner import load_status
 from .timeutil import kst_day, shift_day
@@ -52,13 +52,19 @@ def health(runner: dict | None, now: int) -> dict:
         return {"level": "down", "text": runner.get("message") or "쉬는 중"}
     jobs = {j["name"]: j for j in runner.get("jobs") or []}
     rt = jobs.get("realtime") or {}
+    why = lambda j: KIND_SHORT.get(j.get("last_error_kind") or "", "실패")  # noqa: E731
     if rt.get("streak"):
-        why = KIND_LABEL.get(rt.get("last_error_kind") or "", "실패")
-        return {"level": "warn", "text": f"실시간 경매 {rt['streak']}회 연속 실패({why}): 간격을 늘려 다시 시도 중"}
+        return {"level": "warn", "text": f"실시간 경매 {rt['streak']}회 연속 실패({why(rt)}): 간격을 늘려 다시 시도 중"}
+    failing = [j for j in jobs.values() if j.get("streak")]
+    if failing:
+        names = "·".join(f"{j.get('label') or j['name']} {j['streak']}회" for j in failing)
+        return {"level": "warn", "text": f"{names} 연속 실패({why(failing[0])}): 간격을 늘려 다시 시도 중"}
     if state == "backoff":
         return {"level": "warn", "text": runner.get("message") or "일부 작업 실패"}
     last_ok = rt.get("last_ok_at")
-    if last_ok and now - int(last_ok) > STALE_REALTIME_S:
+    if not last_ok:
+        return {"level": "warn", "text": "아직 실시간 경매를 한 번도 받지 못했습니다"}
+    if now - int(last_ok) > STALE_REALTIME_S:
         return {"level": "warn", "text": f"실시간 경매 마지막 성공 {(now - int(last_ok)) // 60}분 전"}
     return {"level": "ok", "text": "정상 수집 중"}
 
@@ -205,6 +211,8 @@ def _calls(conn: sqlite3.Connection, where: str, limit: int) -> list[dict]:
 def snapshot(conn: sqlite3.Connection, now: int, s: Settings, db_path: str | None = None) -> dict:
     today = kst_day(now)
     runner = load_status(conn)
+    for j in (runner or {}).get("jobs") or []:
+        j["last_error_short"] = _err_text(j.get("last_error_kind"), j.get("last_error_code")) if j.get("last_error") else ""
     counts = {
         "trades": conn.execute("SELECT COUNT(*) FROM trades").fetchone()[0],
         "settlements": conn.execute("SELECT COUNT(*) FROM settlements").fetchone()[0],

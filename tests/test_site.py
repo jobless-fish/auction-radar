@@ -26,6 +26,15 @@ def test_health_levels():
     assert warn["level"] == "warn" and "3회 연속 실패" in warn["text"] and "기관 서버 무응답" in warn["text"]
     stale = health(runner_status(jobs=[{"name": "realtime", "streak": 0, "last_ok_at": 1000 - 16 * 60}]), 1001)
     assert stale["level"] == "warn" and "16분 전" in stale["text"]
+    # 아직 한 번도 못 받았으면 "정상"이 아니다 (설치 직후, 기관 서버가 멈춘 동안)
+    fresh = health(runner_status(state="running", jobs=[{"name": "realtime", "streak": 0, "last_ok_at": None}]), 1001)
+    assert fresh == {"level": "warn", "text": "아직 실시간 경매를 한 번도 받지 못했습니다"}
+    # 실시간이 아닌 작업이 실패 중이어도(작업 도중이라 state가 running이어도) 주의로 보인다
+    codes = health(runner_status(state="running", jobs=[
+        {"name": "codes", "label": "코드표", "streak": 1, "last_error_kind": "upstream"},
+        {"name": "realtime", "streak": 0, "last_ok_at": 990},
+    ]), 1001)
+    assert codes == {"level": "warn", "text": "코드표 1회 연속 실패(기관 서버 무응답): 간격을 늘려 다시 시도 중"}
 
 
 def collected(fake, conn, settings, clock):
@@ -50,6 +59,9 @@ def test_snapshot_numbers_and_no_key(fake, conn, settings, clock):
     assert sum(h["ok"] + h["fail"] for h in d["hourly_calls"]) == sum(a["calls"] for a in d["apis"])
     assert d["trades"]["total"] == 30 and d["trades"]["items"][0] == {"item": "배추", "n": 30, "markets": 1}
     assert d["errors"][0]["err"] == "기관 서버 무응답 (05)" and d["errors"][0]["what"].startswith("2026-12-16 · ")
+    rt = next(j for j in d["runner"]["jobs"] if j["name"] == "realtime")
+    assert rt["last_error_code"] == "5" and rt["last_error_short"] == "기관 서버 무응답 (05)"
+    assert d["health"]["text"] == "실시간 경매 1회 연속 실패(기관 서버 무응답): 간격을 늘려 다시 시도 중"
     mk = {m["code"]: m for m in d["settle"]["markets"]}
     assert d["settle"]["days"][-1] == "2026-12-15" and mk["110001"]["totals"][-1] == 3 and mk["110001"]["name"] == "서울가락"
     assert json.dumps(d, ensure_ascii=False).count(KEY) == 0

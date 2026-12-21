@@ -165,7 +165,7 @@ h3.sub { font-size: 13px; margin: 14px 0 4px; color: var(--text-secondary); }
 .chart .bar-n { fill: var(--accent); }
 .chart .hit { fill: transparent; cursor: default; }
 .chart .hit:hover { fill: var(--hover); }
-.chart .none { fill: var(--text-3); font-size: 12px; }
+.chart .none { fill: var(--text-3); font-size: 12px; paint-order: stroke; stroke: var(--surface-1); stroke-width: 8px; stroke-linejoin: round; }
 .legend { display: flex; gap: 14px; font-size: 12px; color: var(--text-secondary); margin-bottom: 4px; }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .legend i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }

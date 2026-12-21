@@ -215,8 +215,12 @@
       const every = j.every_s >= 3600 ? `${j.every_s / 3600}시간마다` : `${j.every_s / 60}분마다`;
       const name = el("div", "job");
       name.append(el("div", "", j.label), el("div", "every", every));
-      return [name, st, { t: ago(j.last_ok_at, now), cls: "nowrap" }, { t: until(j.next_at, now), cls: "nowrap" },
-        { t: j.streak ? (j.hold || j.last_error) : (j.last_result || "-"), cls: j.streak ? "" : "muted" }];
+      let res;
+      if (j.streak) {
+        res = el("span", "", j.hold || j.last_error_short || j.last_error);
+        withTip(res, `${j.last_error}\n마지막 시도 ${mdhm(j.last_run_at)}`);
+      } else res = { t: j.last_result || "-", cls: "muted" };
+      return [name, st, { t: ago(j.last_ok_at, now), cls: "nowrap" }, { t: until(j.next_at, now), cls: "nowrap" }, res];
     }), "수집기가 아직 실행되지 않았습니다");
   }
 

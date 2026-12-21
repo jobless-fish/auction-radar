@@ -93,6 +93,46 @@ def test_backoff_is_capped(fake, conn, settings, clock):
     assert rt.streak == 8 and rt.next_at - rt.last_run_at == settings.max_backoff_s
 
 
+def test_long_jobs_retry_after_30_minutes_not_their_full_interval(fake, conn, settings, clock):
+    # 코드표(하루)·정산(3시간)이 실패하면 원래 간격까지 기다리지 않고 30분 뒤 다시 보고, 1시간·2시간…으로 늘린다
+    fake.respond_if = lambda path, q: upstream_timeout() if "/katCode/" in path or path.endswith("/katSale/trades") else None
+    r = make(fake, conn, settings, clock)
+    t0 = clock.t
+    r.step()
+    codes, settle = job(r, "codes"), job(r, "settle")
+    assert codes.streak == 1 and codes.next_at == t0 + 1800
+    assert settle.streak == 1 and settle.next_at == t0 + 1800
+    clock.t = t0 + 1800
+    r.step()
+    assert codes.next_at == clock.t + 3600 and settle.next_at == clock.t + 3600
+    for _ in range(6):
+        clock.t = codes.next_at
+        r.step()
+    assert codes.next_at - codes.last_run_at == settings.codes_every_s  # 최대는 원래 간격
+    assert settle.next_at - settle.last_run_at == settings.settle_every_s
+
+
+def test_restart_keeps_schedule_and_retries_only_failing_jobs(fake, conn, settings, clock):
+    fake.realtime["2026-12-16"] = [trade(i) for i in range(3)]
+    fake.respond_if = lambda path, q: upstream_timeout() if path.endswith("/katSale/trades") else None
+    r = make(fake, conn, settings, clock)
+    r.step()
+    assert job(r, "codes").streak == 0 and job(r, "settle").streak == 1
+
+    clock.t += 300  # 자동 업데이트로 다시 시작
+    r2 = make(fake, conn, settings, clock)
+    codes, rt, settle = job(r2, "codes"), job(r2, "realtime"), job(r2, "settle")
+    assert codes.next_at == job(r, "codes").next_at and codes.last_ok_at == job(r, "codes").last_ok_at
+    assert rt.last_ok_at == job(r, "realtime").last_ok_at
+    assert settle.streak == 1 and settle.next_at == 0 and settle.last_error_kind == "upstream"
+
+    fake.respond_if = None
+    n_codes = sum("/katCode/" in p for p, _ in fake.calls)
+    r2.step()
+    assert sum("/katCode/" in p for p, _ in fake.calls) == n_codes  # 코드표를 다시 받지 않는다
+    assert settle.streak == 0 and settle.last_ok_at == clock.t  # 실패 중이던 작업은 바로 다시 본다
+
+
 def test_auth_error_holds_everything_for_an_hour(fake, conn, settings, clock):
     r = make(fake, conn, settings, clock, key="unregistered")
     r.step()

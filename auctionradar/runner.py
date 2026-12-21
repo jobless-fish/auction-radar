@@ -51,6 +51,7 @@ class Job:
     last_result: str = ""
     last_error: str = ""
     last_error_kind: str = ""
+    last_error_code: str = ""  # 포털 결과 코드(05 등). 화면에 짧게 보일 때 쓴다
     hold: str = ""  # 쉬는 까닭(한도·예산)
 
     def public(self) -> dict:
@@ -106,6 +107,27 @@ class Runner:
             Job("settle", "정산정보", settings.settle_every_s, self._settle, api="settle"),
             Job("purge", "정리", settings.purge_every_s, self._purge),
         ]
+        self._restore(load_status(conn))
+
+    def _restore(self, saved: dict | None) -> None:
+        """다시 시작해도(자동 업데이트 등) 일정을 이어 간다.
+
+        잘 돌던 작업은 남은 일정을 그대로 따르고, 실패 중이던 작업은 바로 한 번 다시 본다
+        (새 인증키를 넣고 다시 시작한 경우 곧바로 확인되도록). 연속 실패 횟수는 이어 센다.
+        """
+        if not saved:
+            return
+        old = {j.get("name"): j for j in saved.get("jobs") or [] if isinstance(j, dict)}
+        for job in self.jobs:
+            o = old.get(job.name)
+            if not o:
+                continue
+            for k in ("last_run_at", "last_ok_at", "last_ms", "last_result", "last_error", "last_error_kind", "last_error_code"):
+                if o.get(k) is not None:
+                    setattr(job, k, o[k])
+            job.streak = int(o.get("streak") or 0)
+            if not job.streak:
+                job.next_at = float(o.get("next_at") or 0)
 
     # ---- 작업 -------------------------------------------------------------
     def _codes(self) -> str:
@@ -155,7 +177,14 @@ class Runner:
 
     # ---- 돌리기 -----------------------------------------------------------
     def _backoff(self, job: Job) -> float:
-        return float(min(max(job.every_s, job.every_s * (2 ** job.streak)), max(self.s.max_backoff_s, job.every_s)))
+        """연속 실패 뒤 다시 볼 때까지의 초.
+
+        짧은 작업(실시간 2분)은 4분·8분…으로 늘려 최대 30분까지.
+        긴 작업(정산 3시간·코드표 하루)은 원래 간격까지 기다리지 않고 30분 뒤 다시 본 뒤 1시간·2시간…으로 늘려 원래 간격까지.
+        """
+        first = min(job.every_s * 2, self.s.max_backoff_s)
+        cap = max(self.s.max_backoff_s, job.every_s)
+        return float(min(first * 2 ** max(0, job.streak - 1), cap))
 
     def run_job(self, job: Job) -> None:
         now = self._now()
@@ -169,6 +198,7 @@ class Runner:
             job.streak += 1
             job.last_error = str(e)[:300]
             job.last_error_kind = e.kind
+            job.last_error_code = e.code
             if e.kind == "auth":
                 self.hold_until = now + self.s.auth_hold_s
                 self.hold_reason = f"{KIND_LABEL['auth']}: {self.s.auth_hold_s // 60}분 뒤 다시 확인"
@@ -185,6 +215,7 @@ class Runner:
             job.streak += 1
             job.last_error = f"{type(e).__name__}: {e}"[:300]
             job.last_error_kind = "internal"
+            job.last_error_code = ""
             job.next_at = now + self._backoff(job)
             log.exception("%s 처리 중 예상하지 못한 오류", job.label)
         else:
