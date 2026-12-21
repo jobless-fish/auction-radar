@@ -1,24 +1,83 @@
 """데이터 모양 확인 보고서.
 
 인증키를 받은 뒤 한 번 돌려 설계에 필요한 사실을 확인한다.
-- 하루에 몇 건이 오는지, 한 번에 몇 건까지 받을 수 있는지
+- 키가 통하는지(작은 코드표 하나로 먼저), 하루에 몇 건이 오는지
+- 한 번에 몇 건까지 받을 수 있는지, 그때 몇 초 걸리는지 (100 → 500 → 1000)
 - 새 행이 뒤에 붙는지(증분 수집 가정), 같은 페이지를 두 번 받으면 같은지
 - 오늘 데이터가 얼마나 늦게 들어오는지, 낙찰일시와 거래정산일자의 관계
 - 과거 날짜를 어디까지 조회할 수 있는지(실시간·정산)
+
+요청마다 걸린 시간을 바로 찍어서 멈춘 것처럼 보이지 않게 한다. 실패도 정보이므로
+한 요청이 실패해도 다음 항목으로 넘어간다(인증키 문제·한도 초과만 그 자리에서 멈춤).
 
 출력에는 인증키도 요청 주소도 넣지 않는다. 공공데이터(이용허락 제한 없음)라 채팅에 붙여 넣어도 된다.
 """
 
 from __future__ import annotations
 
+import sys
 import time
 from collections import Counter
 from collections.abc import Callable
+from datetime import date
 
 from .api import ApiError, KatClient, Page, realtime_params, settle_params
 from .timeutil import kst_day, kst_iso, parse_kst, shift_day
 
 Out = Callable[[str], None]
+
+# 확인용 설정: 한 요청을 이만큼까지 기다리고, 실패해도 다시 부르지 않는다(실패도 결과다).
+PROBE_TIMEOUT_S = 45.0
+PROBE_RETRY_WAITS_S: tuple[float, ...] = ()
+SIZES = (100, 500, 1000)
+MARKET = "110001"  # 서울 가락시장
+LOOKBACK_DAYS = 6  # 기준일을 고를 때 어제부터 거슬러 볼 날 수 (휴장일 건너뛰기)
+
+_API_NAME = {"realtime": "실시간", "settle": "정산", "markets": "도매시장 코드"}
+_DAY = "cond[trd_clcln_ymd::EQ]"
+_MKT = "cond[whsl_mrkt_cd::EQ]"
+
+
+def _label(api: str, params: dict) -> str:
+    parts = [_API_NAME.get(api, api)]
+    if params.get(_DAY):
+        parts.append(str(params[_DAY]))
+    if params.get(_MKT):
+        parts.append(f"시장 {params[_MKT]}")
+    parts.append(f"{params.get('pageNo', 1)}쪽×{params.get('numOfRows', '?')}건")
+    return " ".join(parts)
+
+
+def _stdout(text: str) -> None:
+    sys.stdout.write(text)
+    sys.stdout.flush()
+
+
+class Progress:
+    """요청을 보낼 때 한 줄을 열고, 응답이 오면 걸린 시간과 결과로 그 줄을 닫는다."""
+
+    def __init__(self, write: Callable[[str], None] | None = None):
+        self._write = write or _stdout
+        self.calls = 0
+        self.fails = 0
+        self.slowest_ms = 0
+
+    def start(self, api: str, params: dict, attempt: int) -> None:
+        again = " (다시)" if attempt else ""
+        self._write(f"    · {_label(api, params)}{again} 요청 … ")
+
+    def done(self, api: str, params: dict, err: ApiError | None, rows: int, total: int, ms: int) -> None:
+        self.calls += 1
+        self.slowest_ms = max(self.slowest_ms, ms)
+        sec = f"{ms / 1000:.1f}초"
+        if err is None:
+            self._write(f"{sec} · {rows:,}건 받음 (전체 {total:,})\n")
+        else:
+            self.fails += 1
+            self._write(f"{sec} · 실패: {err}\n")
+
+    def summary(self) -> str:
+        return f"요청 {self.calls}회 · 실패 {self.fails}회 · 가장 오래 걸린 요청 {self.slowest_ms / 1000:.1f}초"
 
 
 def _top(c: Counter, n: int = 8) -> str:
@@ -35,21 +94,11 @@ def _try(out: Out, label: str, fn):
         return None
 
 
-def _first_page(client: KatClient, day: str, out: Out) -> tuple[Page | None, int]:
-    for size in (1000, 500, 100):
-        try:
-            page = client.fetch("realtime", realtime_params(day), page_no=1, num_rows=size)
-        except ApiError as e:
-            if e.kind in ("bad_request", "bad_response"):
-                out(f"  numOfRows={size} 거절: {e}")
-                continue
-            raise
-        cap = ""
-        if page.items and len(page.items) < size and page.total > len(page.items):
-            cap = f"  ← {size}건 요청에 {len(page.items)}건: 상한이 {len(page.items)}건으로 보임"
-        out(f"  전체 {page.total:,}건 · 1쪽 {len(page.items)}건 (numOfRows={size}) · {page.ms}ms{cap}")
-        return page, size
-    return None, 0
+def _weekday(day: str) -> str:
+    try:
+        return "월화수목금토일"[date.fromisoformat(day).weekday()]
+    except ValueError:
+        return "?"
 
 
 def _times(items: list[dict]) -> list[int]:
@@ -75,18 +124,93 @@ def _span(items: list[dict]) -> str:
     return f"{raw[0]} ~ {raw[-1]}" if raw else "-"
 
 
-def run_probe(client: KatClient, *, day: str | None = None, now: float | None = None, out: Out = print) -> None:
+def _pick_day(client: KatClient, today: str, out: Out) -> str:
+    """어제부터 거슬러 올라가며 거래가 있는 첫 날을 고른다. 1건만 받아 전체 건수만 본다."""
+    fallback = shift_day(today, -1)
+    for back in range(1, LOOKBACK_DAYS + 1):
+        d = shift_day(today, -back)
+        pg = _try(out, d, lambda d=d: client.fetch("realtime", realtime_params(d), page_no=1, num_rows=1))
+        if pg is None:
+            continue
+        out(f"  {d}({_weekday(d)}): {pg.total:,}건")
+        if pg.total > 0:
+            return d
+    out(f"  최근 {LOOKBACK_DAYS}일에서 거래가 있는 날을 찾지 못해 어제({fallback})로 봅니다")
+    return fallback
+
+
+def _sizes(client: KatClient, day: str, out: Out) -> tuple[Page | None, int]:
+    """100 → 500 → 1000으로 늘려 가며 한 번에 받을 수 있는 크기와 걸리는 시간을 잰다."""
+    best: Page | None = None
+    best_size = 0
+    for size in SIZES:
+        try:
+            page = client.fetch("realtime", realtime_params(day), page_no=1, num_rows=size)
+        except ApiError as e:
+            if e.fatal:
+                raise
+            out(f"  {size}건: 실패 → 더 키우지 않습니다")
+            break
+        if page.items and len(page.items) < size and page.total > len(page.items):
+            out(f"  {size}건을 요청했는데 {len(page.items)}건만 옴 → 한 번에 {len(page.items)}건이 상한으로 보임")
+            if best is None or len(page.items) > best_size:
+                best, best_size = page, len(page.items)
+            break
+        best, best_size = page, size
+        if page.total <= size:
+            break  # 그날 전부가 한 쪽에 들어왔다. 더 키워 볼 수 없다
+    if best is not None:
+        out(f"  → 권장 한 번에 받을 건수: {best_size}건 (1쪽 {best.ms / 1000:.1f}초)")
+    return best, best_size
+
+
+def run_probe(
+    client: KatClient,
+    *,
+    day: str | None = None,
+    now: float | None = None,
+    out: Out = print,
+    timeout_s: float | None = None,
+) -> None:
     now = now if now is not None else time.time()
     today = kst_day(now)
-    day = day or shift_day(today, -1)
 
-    out(f"auction-radar probe · 기준일 {day} · 오늘 {today} (KST)")
+    out(f"auction-radar probe · 오늘 {today} (KST)")
+    wait = f" 한 요청은 최대 {timeout_s:.0f}초까지 기다립니다." if timeout_s else ""
+    out(f"요청마다 걸린 시간을 바로 보여 줍니다.{wait} 실패해도 다음 항목으로 넘어갑니다.")
     out("")
-    out(f"[1] 실시간 경매 {day}")
-    first, size = _try(out, "첫 페이지", lambda: _first_page(client, day, out)) or (None, 0)
+
+    out("[0] 연결·인증키 확인 (작은 코드표 하나)")
+    mk = _try(out, "도매시장 코드", lambda: client.fetch("markets", page_no=1, num_rows=200))
+    if mk is not None:
+        names = ", ".join(f"{i.get('whsl_mrkt_cd')} {i.get('whsl_mrkt_nm')}" for i in mk.items)
+        out(f"  인증키 정상 · 도매시장 {mk.total}곳: {names}")
+
+    out("")
+    if day:
+        out(f"[1] 기준일 {day}({_weekday(day)}) 전체 건수")
+        pg = _try(out, day, lambda: client.fetch("realtime", realtime_params(day), page_no=1, num_rows=1))
+        if pg is not None:
+            out(f"  {day}: {pg.total:,}건")
+    else:
+        out("[1] 기준일 고르기 (어제부터 거슬러 거래가 있는 날, 1건만 받아 전체 건수 확인)")
+        day = _pick_day(client, today, out)
+    out(f"  기준일 {day}({_weekday(day)})")
+
+    out("")
+    out(f"[2] 한 번에 몇 건까지 받을 수 있나 ({day}, " + " → ".join(str(s) for s in SIZES) + "건)")
+    first, size = _sizes(client, day, out)
+    quick = _try(
+        out, "시장 필터", lambda: client.fetch("realtime", realtime_params(day, MARKET), page_no=1, num_rows=SIZES[0])
+    )
+    if quick is not None:
+        out(f"  시장 {MARKET}만 걸러 받으면: 그날 {quick.total:,}건 · {SIZES[0]}건에 {quick.ms / 1000:.1f}초")
+
     sample: list[dict] = []
     if first is not None and first.items:
         sample.extend(first.items)
+        out("")
+        out(f"[3] 정렬·증분 가정 ({day}, 한 번에 {size}건)")
         again = _try(out, "같은 페이지 다시", lambda: client.fetch("realtime", realtime_params(day), page_no=1, num_rows=size))
         if again is not None:
             same = [str(sorted(i.items())) for i in again.items] == [str(sorted(i.items())) for i in first.items]
@@ -103,10 +227,12 @@ def run_probe(client: KatClient, *, day: str | None = None, now: float | None = 
                     verdict = "뒤쪽이 더 늦음 → 새 행이 뒤에 붙는다고 볼 수 있음" if min(tl) >= max(t1) else (
                         "앞쪽이 더 늦음 → 새 행이 앞에 붙음(증분 방향 반대)" if max(tl) <= min(t1) else "시각이 겹침 → 정렬 기준이 낙찰일시가 아님")
                     out(f"  1쪽 vs 마지막 쪽: {verdict}")
+        else:
+            out("  그날 전체가 한 쪽에 들어와 마지막 쪽 비교는 건너뜀")
 
     if sample:
         out("")
-        out(f"[2] 표본 {len(sample)}건의 모양 (1쪽 + 마지막 쪽)")
+        out(f"[4] 표본 {len(sample)}건의 모양 (1쪽 + 마지막 쪽)")
         fields = sorted({k for i in sample for k in i})
         empty = {f: sum(1 for i in sample if str(i.get(f) or "").strip() == "") for f in fields}
         out("  필드: " + ", ".join(f"{f}{'(빈값 ' + str(empty[f]) + ')' if empty[f] else ''}" for f in fields))
@@ -136,7 +262,7 @@ def run_probe(client: KatClient, *, day: str | None = None, now: float | None = 
             out(f"  낙찰가(원): 최저 {prices[0]:,.0f} · 중앙 {prices[len(prices) // 2]:,.0f} · 최고 {prices[-1]:,.0f}")
 
     out("")
-    out(f"[3] 오늘({today}) 실시간 흐름")
+    out(f"[5] 오늘({today}) 실시간 흐름")
     tp = _try(out, "오늘 첫 페이지", lambda: client.fetch("realtime", realtime_params(today), page_no=1, num_rows=100))
     if tp is not None:
         out(f"  지금까지 {tp.total:,}건")
@@ -150,7 +276,7 @@ def run_probe(client: KatClient, *, day: str | None = None, now: float | None = 
                 out(f"  가장 늦은 낙찰일시 {kst_iso(newest)} → 지금보다 {int((now - newest) // 60)}분 전")
 
     out("")
-    out("[4] 실시간 경매 과거 조회 (그날 전체 건수)")
+    out("[6] 실시간 경매 과거 조회 (그날 전체 건수)")
     for back in (7, 30, 90, 180, 365):
         d = shift_day(day, -back)
         pg = _try(out, d, lambda d=d: client.fetch("realtime", realtime_params(d), page_no=1, num_rows=1))
@@ -158,11 +284,10 @@ def run_probe(client: KatClient, *, day: str | None = None, now: float | None = 
             out(f"  {d} ({back}일 전): {pg.total:,}건")
 
     out("")
-    market = "110001"
-    out(f"[5] 정산정보 {day} · 도매시장 {market}")
-    sp = _try(out, "정산 첫 페이지", lambda: client.fetch("settle", settle_params(day, market), page_no=1, num_rows=100))
+    out(f"[7] 정산정보 {day} · 도매시장 {MARKET}")
+    sp = _try(out, "정산 첫 페이지", lambda: client.fetch("settle", settle_params(day, MARKET), page_no=1, num_rows=100))
     if sp is not None:
-        out(f"  전체 {sp.total:,}건 · 1쪽 {len(sp.items)}건 · {sp.ms}ms")
+        out(f"  전체 {sp.total:,}건 · 1쪽 {len(sp.items)}건 · {sp.ms / 1000:.1f}초")
         if sp.items:
             out("  등급: " + _top(Counter(i.get("grd_nm") for i in sp.items)))
             out("  크기: " + _top(Counter(i.get("sz_nm") for i in sp.items)))
@@ -173,15 +298,10 @@ def run_probe(client: KatClient, *, day: str | None = None, now: float | None = 
     out("  과거 조회:")
     for back in (30, 365, 730, 1095, 1825):
         d = shift_day(day, -back)
-        pg = _try(out, d, lambda d=d: client.fetch("settle", settle_params(d, market), page_no=1, num_rows=1))
+        pg = _try(out, d, lambda d=d: client.fetch("settle", settle_params(d, MARKET), page_no=1, num_rows=1))
         if pg is not None:
             out(f"    {d} ({back}일 전): {pg.total:,}건")
 
-    out("")
-    out("[6] 도매시장 코드표")
-    mk = _try(out, "도매시장 코드", lambda: client.fetch("markets", page_no=1, num_rows=200))
-    if mk is not None:
-        out(f"  {mk.total}곳: " + ", ".join(f"{i.get('whsl_mrkt_cd')} {i.get('whsl_mrkt_nm')}" for i in mk.items))
     out("")
     out("끝. 이 출력에는 인증키가 없습니다.")
 
@@ -191,4 +311,3 @@ def _f(v) -> float | None:
         return float(str(v).replace(",", ""))
     except (TypeError, ValueError):
         return None
-

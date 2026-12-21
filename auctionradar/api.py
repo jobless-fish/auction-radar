@@ -221,6 +221,8 @@ def parse_response(status: int, text: str) -> tuple[list[dict], int, int, int]:
 
 # api, 키를 뺀 요청 항목, 오류(성공이면 None), 받은 행 수, 전체 건수, 걸린 ms
 CallHook = Callable[[str, dict, "ApiError | None", int, int, int], None]
+# 요청을 보내기 직전에 부른다 (api, 키를 뺀 인자, 몇 번째 재시도인지). 진행 상황 표시용.
+StartHook = Callable[[str, dict, int], None]
 
 
 class KatClient:
@@ -234,6 +236,7 @@ class KatClient:
         user_agent: str = "auction-radar/0.1",
         transport: httpx.BaseTransport | None = None,
         on_call: CallHook | None = None,
+        on_start: StartHook | None = None,
         allow: Callable[[str], None] | None = None,
         sleep: Callable[[float], None] = time.sleep,
     ):
@@ -250,6 +253,7 @@ class KatClient:
         )
         self._waits = tuple(retry_waits_s)
         self._on_call = on_call
+        self._on_start = on_start
         self._allow = allow
         self._sleep = sleep
 
@@ -270,6 +274,8 @@ class KatClient:
         while True:
             if self._allow is not None:
                 self._allow(api)  # 예산을 넘었으면 ApiError("budget")
+            if self._on_start is not None:
+                self._on_start(api, public, attempt)
             t0 = time.monotonic()
             err: ApiError | None = None
             page: Page | None = None

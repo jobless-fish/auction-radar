@@ -7,12 +7,13 @@ import getpass
 import logging
 import sys
 import time
+from dataclasses import replace
 
 from . import db
 from .api import KIND_LABEL, ApiError
 from .collect import Collector, make_client
 from .config import KEY_ENV, load_settings, service_key
-from .probe import run_probe
+from .probe import PROBE_RETRY_WAITS_S, PROBE_TIMEOUT_S, Progress, run_probe
 from .timeutil import kst_day, kst_iso, valid_day
 
 log = logging.getLogger("auction-radar")
@@ -25,15 +26,29 @@ def _day(text: str) -> str:
         raise argparse.ArgumentTypeError(str(e)) from None
 
 
-def _key(interactive: bool) -> str | None:
+def _key(interactive: bool) -> tuple[str | None, bool]:
+    """(키, 화면에서 물어봤는지). 환경변수가 없고 터미널이면 보이지 않는 입력으로 한 번 묻는다."""
     key = service_key()
     if key:
-        return key
+        return key, False
     if interactive and sys.stdin.isatty():
         # 셸 기록에 남지 않게 화면에 보이지 않는 입력으로 받는다. 저장하지 않는다.
-        key = getpass.getpass("공공데이터포털 인증키(입력해도 화면에 보이지 않습니다): ").strip()
-        return key or None
-    return None
+        key = getpass.getpass("공공데이터포털 인증키를 붙여 넣고 엔터를 한 번 누르세요 (화면에는 보이지 않습니다): ").strip()
+        if key:
+            print("인증키를 받았습니다. 다시 붙여 넣지 마세요. 이제 요청마다 결과가 한 줄씩 나옵니다.", file=sys.stderr)
+        return key or None, True
+    return None, False
+
+
+def _drain_tty() -> None:
+    """실행 중에 터미널에 쳐 둔 글자를 버린다. 키를 한 번 더 붙여 넣었더라도 끝난 뒤 셸 명령으로 실행·기록되지 않게."""
+    try:
+        import termios
+
+        if sys.stdin.isatty():
+            termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
+    except Exception:  # 윈도·파이프 등 터미널이 아니면 할 일이 없다
+        pass
 
 
 def _ago(epoch: int | None, now: int) -> str:
@@ -94,6 +109,14 @@ def cmd_status(conn, s, now: int) -> int:
 
 
 def main(argv: list[str] | None = None, *, transport=None, now=time.time, sleep=time.sleep) -> int:
+    try:
+        return _main(argv, transport=transport, now=now, sleep=sleep)
+    except KeyboardInterrupt:
+        print("\n중단했습니다 (Ctrl+C).", file=sys.stderr)
+        return 130
+
+
+def _main(argv: list[str] | None, *, transport, now, sleep) -> int:
     p = argparse.ArgumentParser(prog="auction-radar", description="전국 공영도매시장 경매가 수집기")
     p.add_argument("--db", help="SQLite 파일 (기본: data/auction.db 또는 AUCTION_RADAR_DB)")
     p.add_argument("-v", "--verbose", action="store_true")
@@ -125,11 +148,16 @@ def main(argv: list[str] | None = None, *, transport=None, now=time.time, sleep=
         print("지움: " + ", ".join(f"{k} {v:,}" for k, v in out.items()))
         return 0
 
-    key = _key(interactive=(a.cmd == "probe"))
+    key, asked = _key(interactive=(a.cmd == "probe"))
     if not key:
         print(f"인증키가 없습니다. 환경변수 {KEY_ENV}에 넣어 주세요 (서버에서는 /etc/auction-radar/env).", file=sys.stderr)
         return 2
-    client = make_client(key, conn, s, transport=transport, sleep=sleep, now=now)
+    progress = None
+    if a.cmd == "probe":
+        # 확인용: 오래 기다려 보되 다시 부르지 않는다. 요청마다 진행 상황을 찍는다.
+        s = replace(s, timeout_s=PROBE_TIMEOUT_S, retry_waits_s=PROBE_RETRY_WAITS_S)
+        progress = Progress()
+    client = make_client(key, conn, s, transport=transport, sleep=sleep, now=now, progress=progress)
     del key
     col = Collector(conn, client, s, now)
     try:
@@ -151,12 +179,13 @@ def main(argv: list[str] | None = None, *, transport=None, now=time.time, sleep=
                 f" · 건너뜀 {len(res) - len(done)}개"
             )
         elif a.cmd == "probe":
-            run_probe(client, day=a.date, now=t)
-            used = conn.execute("SELECT COUNT(*) FROM calls WHERE at >= ?", (t,)).fetchone()[0]
-            print(f"(이번 확인에 API {used}회 호출)")
+            run_probe(client, day=a.date, now=t, timeout_s=s.timeout_s)
+            print(f"({progress.summary()})")  # type: ignore[union-attr]
     except ApiError as e:
         print(f"멈춤: {e}", file=sys.stderr)
         return 3
     finally:
         client.close()
+        if asked:
+            _drain_tty()
     return 0

@@ -56,7 +56,17 @@ def call_recorder(conn: sqlite3.Connection, now: Callable[[], float] = time.time
     return on_call
 
 
-def make_client(key: str, conn: sqlite3.Connection, s: Settings, *, transport=None, sleep=time.sleep, now=time.time) -> KatClient:
+def make_client(
+    key: str, conn: sqlite3.Connection, s: Settings, *, transport=None, sleep=time.sleep, now=time.time, progress=None
+) -> KatClient:
+    """progress가 있으면 요청마다 시작(start)과 끝(done)을 알려 준다(probe에서 화면에 찍는다)."""
+    record = call_recorder(conn, now)
+
+    def on_call(*a) -> None:
+        record(*a)
+        if progress is not None:
+            progress.done(*a)
+
     return KatClient(
         key,
         base_url=s.base_url,
@@ -64,7 +74,8 @@ def make_client(key: str, conn: sqlite3.Connection, s: Settings, *, transport=No
         retry_waits_s=s.retry_waits_s,
         user_agent=s.user_agent,
         transport=transport,
-        on_call=call_recorder(conn, now),
+        on_call=on_call,
+        on_start=progress.start if progress is not None else None,
         allow=budget_guard(conn, s.daily_call_budget, now),
         sleep=sleep,
     )

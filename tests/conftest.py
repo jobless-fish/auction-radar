@@ -119,13 +119,14 @@ class FakeKat:
         self.calls: list[tuple[str, dict]] = []
         self.queue: list = []  # 먼저 돌려줄 응답(또는 예외)
         self.max_rows: int | None = None  # API 페이지 상한 흉내
+        self.slow_rows: int | None = None  # 이 건수 이상을 한 번에 요청하면 응답이 늦어 시간 초과 흉내
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         q = dict(request.url.params)
         self.calls.append((request.url.path, q))
         if self.queue:
             nxt = self.queue.pop(0)
-            if isinstance(nxt, Exception):
+            if isinstance(nxt, BaseException):
                 raise nxt
             return nxt
         if not q.get("serviceKey"):
@@ -134,6 +135,8 @@ class FakeKat:
             return gateway_error(30, "SERVICE_KEY_IS_NOT_REGISTERED_ERROR")
         page = int(q.get("pageNo", 1))
         rows = int(q.get("numOfRows", 10))
+        if self.slow_rows and rows >= self.slow_rows:
+            raise httpx.ReadTimeout("The read operation timed out", request=request)
         eff = min(rows, self.max_rows) if self.max_rows else rows
         path = request.url.path
         if path.endswith("/katRealTime2/trades2"):
