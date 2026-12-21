@@ -208,7 +208,7 @@ def run_probe(
 
     out("")
     probe_day = day or shift_day(today, -1)
-    out(f"[1] 실시간 경매 API가 응답하나 ({probe_day}, 작은 요청 둘)")
+    out(f"[1] 실시간 경매 API가 응답하나 ({probe_day}, 작은 요청 셋: 시장 하나 · 전국 · 비교용 정산)")
     filtered = guard(
         f"시장 {MARKET}", lambda: client.fetch("realtime", realtime_params(probe_day, MARKET), page_no=1, num_rows=10)
     )
@@ -217,8 +217,15 @@ def run_probe(
     nation = guard("전국", lambda: client.fetch("realtime", realtime_params(probe_day), page_no=1, num_rows=1))
     if nation is not None:
         out(f"  전국: 그날 {nation.total:,}건 · {nation.ms / 1000:.1f}초")
+    guard.streak = 0  # 정산은 다른 API다. 같은 기관(농수산식품유통공사) 서버가 답하는지 비교용
+    settle = guard(
+        f"정산 시장 {MARKET}", lambda: client.fetch("settle", settle_params(probe_day, MARKET), page_no=1, num_rows=1), fatal_ok=True
+    )
+    if settle is not None:
+        out(f"  정산 API(비교용): 그날 {settle.total:,}건 · {settle.ms / 1000:.1f}초")
     if filtered is None and nation is None:
-        raise ProbeStopped("실시간 경매 API가 작은 요청에도 응답하지 않아 보고서를 멈춥니다")
+        which = "실시간 경매 API만 응답하지 않습니다 (정산 API는 응답함)" if settle is not None else "실시간·정산 API 모두 응답하지 않습니다"
+        raise ProbeStopped(f"{which}. 작은 요청에도 답이 없어 보고서를 멈춥니다")
     market = None if nation is not None else MARKET
     if market:
         out(f"  전국 조회가 응답하지 않아 이후는 시장 {MARKET}만 봅니다")

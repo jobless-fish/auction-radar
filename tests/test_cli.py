@@ -86,8 +86,9 @@ def test_probe_stops_when_realtime_never_answers(fake, tmp_path, clock, monkeypa
     assert run(["probe"], fake, tmp_path, clock, monkeypatch) == 4
     cap = capsys.readouterr()
     assert "코드표 API 정상" in cap.out and "[2]" not in cap.out
-    assert "응답하지 않아 보고서를 멈춥니다" in cap.err and "시간을 두고 다시" in cap.err
-    assert len(fake.calls) == 3  # 코드표 1 + 실시간 작은 요청 2
+    assert "실시간 경매 API만 응답하지 않습니다 (정산 API는 응답함)" in cap.err and "시간을 두고 다시" in cap.err
+    assert "정산 API(비교용)" in cap.out
+    assert len(fake.calls) == 4  # 코드표 1 + 실시간 작은 요청 2 + 정산 1
 
 
 def test_probe_falls_back_to_one_market(fake, tmp_path, clock, monkeypatch, capsys):
