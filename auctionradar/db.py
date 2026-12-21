@@ -10,7 +10,7 @@ from pathlib import Path
 from .api import ApiError
 from .timeutil import kst_day, parse_kst
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
@@ -127,6 +127,67 @@ CREATE TABLE IF NOT EXISTS rollup_state (
     src_rows  INTEGER NOT NULL,
     at        INTEGER NOT NULL,
     PRIMARY KEY (trd_date, src)
+);
+
+-- 예측: 기준일(끝난 가장 최근 거래일)마다 품목 × 모델 하나. 낸 뒤에는 예측 값을 고치지 않는다.
+-- 정답(그 품목의 다음 거래일 값)이 들어오면 actual을 채우고, 정산 값이거나 며칠 지나면 final=1(확정).
+CREATE TABLE IF NOT EXISTS forecasts (
+    base_date    TEXT NOT NULL,
+    item_key     TEXT NOT NULL,
+    model        TEXT NOT NULL,     -- naive | mean7 | ridge
+    label        TEXT NOT NULL,
+    basis        TEXT NOT NULL,     -- 기준 단위(kg 등). 채점도 같은 단위로 한다
+    version      TEXT,
+    champion     INTEGER NOT NULL DEFAULT 0,  -- 낼 때 챔피언이던 모델이면 1
+    base_price   REAL NOT NULL,
+    pred         REAL NOT NULL,
+    lo           REAL,              -- 80% 구간
+    hi           REAL,
+    made_at      INTEGER NOT NULL,
+    target_date  TEXT,
+    actual       REAL,
+    actual_src   TEXT,              -- rt | settle
+    scored_at    INTEGER,
+    final        INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (base_date, item_key, model)
+);
+CREATE INDEX IF NOT EXISTS forecasts_open ON forecasts (final, base_date);
+CREATE INDEX IF NOT EXISTS forecasts_target ON forecasts (target_date);
+
+-- 모델 버전: 기준일마다 다시 학습(학습 모델)·다시 보정(80% 구간)한 기록과 관문 결과
+CREATE TABLE IF NOT EXISTS models (
+    model         TEXT NOT NULL,
+    version       TEXT NOT NULL,
+    trained_at    INTEGER NOT NULL,
+    train_until   TEXT NOT NULL,
+    n_rows        INTEGER NOT NULL,
+    params        TEXT NOT NULL,     -- JSON (계수·표준화·구간 보정)
+    holdout_mape  REAL,
+    naive_mape    REAL,              -- 같은 검증 구간에서 '어제 값 그대로'의 오차
+    prev_mape     REAL,              -- 같은 검증 구간에서 지난 버전의 오차
+    status        TEXT NOT NULL,     -- active | retired | rejected
+    note          TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (model, version)
+);
+
+-- 챔피언 교체·재학습·관문 탈락·기준일 놓침 기록
+CREATE TABLE IF NOT EXISTS model_events (
+    id      INTEGER PRIMARY KEY,
+    at      INTEGER NOT NULL,
+    kind    TEXT NOT NULL,           -- start | promote | retrain | reject | skip
+    model   TEXT,
+    detail  TEXT NOT NULL
+);
+
+-- 경보: 같은 종류가 이어지는 동안 한 행(last_at만 늘린다), 풀리면 resolved_at
+CREATE TABLE IF NOT EXISTS alarms (
+    id           INTEGER PRIMARY KEY,
+    kind         TEXT NOT NULL,
+    message      TEXT NOT NULL,
+    value        REAL,
+    first_at     INTEGER NOT NULL,
+    last_at      INTEGER NOT NULL,
+    resolved_at  INTEGER
 );
 
 -- 정산정보 수집 상태 (날짜 × 도매시장)

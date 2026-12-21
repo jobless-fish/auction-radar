@@ -1,6 +1,7 @@
 """화면을 정적 파일로 만든다 (상시 서버에서 Caddy가 내려 준다).
 
 - index.html: 오늘 시세 (data/prices.json)
+- forecast.html: 예측·채점 (data/forecast.json)
 - ops.html: 수집 운영 (data/ops.json)
 
 파이썬 프로그램을 밖에 열지 않는다. 1분마다 DB를 읽어 JSON을 굳히고, 화면(js)이 그것을 그린다.
@@ -19,14 +20,14 @@ from pathlib import Path
 from typing import Any
 
 from .config import Settings
-from . import prices
+from . import forecast, prices
 from .ops import snapshot
 
 STATIC_DIR = Path(__file__).parent / "static"
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; "
        "font-src 'self'; base-uri 'none'; form-action 'none'")
-PAGES = ("index.html", "ops.html")
-STATIC_FILES = ("common.js", "ops.js", "prices.js", "style.css")
+PAGES = ("index.html", "forecast.html", "ops.html")
+STATIC_FILES = ("common.js", "ops.js", "prices.js", "forecast.js", "style.css")
 
 
 def page_html(cadence_s: int, name: str = "index.html") -> str:
@@ -51,8 +52,11 @@ def export_site(conn: sqlite3.Connection, out: Path, now: int, s: Settings, *, c
     pr = prices.snapshot(conn, now)
     pr["cadence_s"] = cadence_s
     pr["health"] = data["health"]  # 시세 화면 머리에도 수집 상태를 보인다
+    fc = forecast.snapshot(conn, now)
+    fc["cadence_s"] = cadence_s
+    fc["health"] = data["health"]
     sizes = {}
-    for name, d in (("ops.json", data), ("prices.json", pr)):
+    for name, d in (("ops.json", data), ("prices.json", pr), ("forecast.json", fc)):
         body = json.dumps(d, ensure_ascii=False, separators=(",", ":"))
         (out / "data" / name).write_text(body, encoding="utf-8")
         sizes[name] = len(body.encode())
@@ -61,7 +65,7 @@ def export_site(conn: sqlite3.Connection, out: Path, now: int, s: Settings, *, c
     for name in STATIC_FILES:
         shutil.copyfile(STATIC_DIR / name, out / name)
     return {"generated_at": now, "bytes": sum(sizes.values()), "health": data["health"]["level"],
-            "day": pr["day"]["date"], "spike_up": len(pr["summary"]["spike_up"])}
+            "day": pr["day"]["date"], "spike_up": len(pr["summary"]["spike_up"]), "forecast_base": fc["base"]}
 
 
 def publish_site(conn: sqlite3.Connection, out: Path, *args: Any, **kwargs: Any) -> dict[str, Any]:

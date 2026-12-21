@@ -10,7 +10,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
-from . import db
+from . import db, forecast
 from .api import KIND_LABEL, ApiError
 from .collect import Collector, make_client
 from .config import KEY_ENV, load_settings, service_key
@@ -173,11 +173,12 @@ def _main(argv: list[str] | None, *, transport, now, sleep) -> int:
     pr = sub.add_parser("probe", help="데이터 모양 확인 보고서 (인증키를 출력하지 않으므로 붙여 넣어도 안전)")
     pr.add_argument("--date", type=_day, help="기준일 (기본: 어제)")
     sub.add_parser("purge", help="보관 기간이 지난 행을 지운다")
-    st = sub.add_parser("site", help="운영 화면을 정적 파일(index.html·data/ops.json)로 만든다")
+    sub.add_parser("forecast", help="예측·채점을 한 번 돌린다 (기준일 예측·정답 채점·재학습·챔피언 교체·경보)")
+    st = sub.add_parser("site", help="화면을 정적 파일(index.html·forecast.html·ops.html과 data/*.json)로 만든다")
     st.add_argument("--out", required=True, help="만들 폴더")
     st.add_argument("--swap", action="store_true", help="옆 폴더에 만든 뒤 링크만 바꿔 끼운다(서버에서 1분마다)")
     st.add_argument("--cadence", type=int, default=60, help="화면이 다시 읽는 간격(초)")
-    rn = sub.add_parser("run", help="상시 수집 루프 (코드표·실시간·정산·정리를 각자 간격으로). SIGTERM이면 하던 일을 마치고 끝낸다")
+    rn = sub.add_parser("run", help="상시 수집 루프 (코드표·실시간·정산·시세 집계·예측·정리를 각자 간격으로). SIGTERM이면 하던 일을 마치고 끝낸다")
     rn.add_argument("--once", action="store_true", help="할 때가 된 작업을 한 번만 돌리고 끝낸다")
     a = p.parse_args(argv)
 
@@ -193,11 +194,15 @@ def _main(argv: list[str] | None, *, transport, now, sleep) -> int:
         print("지움: " + ", ".join(f"{k} {v:,}" for k, v in out.items()))
         return 0
 
+    if a.cmd == "forecast":
+        print("예측: " + forecast.run(conn, t))
+        return 0
+
     if a.cmd == "site":
         fn = publish_site if a.swap else export_site
         info = fn(conn, Path(a.out), t, s, cadence_s=a.cadence, db_path=s.db_path)
         print(f"화면: {a.out} · {info['bytes']:,}바이트 · 상태 {info['health']} · 시세 거래일 {info['day'] or '없음'}"
-              f" · 급등 {info['spike_up']}품목")
+              f" · 급등 {info['spike_up']}품목 · 예측 기준일 {info['forecast_base'] or '없음'}")
         return 0
     if a.cmd == "run":
         return cmd_run(conn, s, once=a.once, transport=transport, now=now, sleep=sleep)

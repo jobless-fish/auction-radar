@@ -72,19 +72,22 @@ def test_export_and_swap(fake, conn, settings, clock, tmp_path):
     out = tmp_path / "www" / "site"
     info = publish_site(conn, out, int(clock.t), settings, cadence_s=60)
     assert out.is_symlink() and info["health"] == "warn"
-    for page, script in (("index.html", "prices.js"), ("ops.html", "ops.js")):
+    for page, script in (("index.html", "prices.js"), ("forecast.html", "forecast.js"), ("ops.html", "ops.js")):
         html = (out / page).read_text()
         assert "Content-Security-Policy" in html and "script-src 'self'" in html and 'name="ar-cadence" content="60"' in html
         assert '<script src="common.js" defer></script>' in html and f'<script src="{script}" defer></script>' in html
-        assert 'href="./"' in html and 'href="ops.html"' in html  # 두 화면을 오가는 탭
-    for name in ("common.js", "ops.js", "prices.js"):
+        assert 'href="./"' in html and 'href="forecast.html"' in html and 'href="ops.html"' in html  # 화면을 오가는 탭
+    for name in ("common.js", "ops.js", "prices.js", "forecast.js"):
         js = (out / name).read_text()
         assert ".innerHTML" not in js and "insertAdjacentHTML" not in js and "eval(" not in js and "document.write" not in js
     data = json.loads((out / "data" / "ops.json").read_text())
     assert data["cadence_s"] == 60 and data["today"] == "2026-12-16"
     pr = json.loads((out / "data" / "prices.json").read_text())
     assert pr["cadence_s"] == 60 and pr["health"] == data["health"] and pr["day"]["date"] == "2026-12-16"
-    assert info["day"] == "2026-12-16"
+    assert info["day"] == "2026-12-16" and info["forecast_base"] == "2026-12-16"  # 수집 루프의 예측 작업이 낸 것
+    fc = json.loads((out / "data" / "forecast.json").read_text())
+    assert fc["cadence_s"] == 60 and fc["health"] == data["health"] and fc["base"] == "2026-12-16"
+    assert [i["label"] for i in fc["next"]] == ["배추"] and set(fc["next"][0]["preds"]) == {"naive"}  # 하루치라 7일 평균(3일 이상)은 아직 없다
     first = out.resolve()
     publish_site(conn, out, int(clock.t) + 60, settings)
     assert out.resolve() != first and not first.exists()  # 지난 폴더는 지운다
@@ -103,6 +106,8 @@ def test_empty_db_still_renders(tmp_path, settings, clock):
     pr = json.loads((tmp_path / "s" / "data" / "prices.json").read_text())
     assert pr["day"]["date"] is None and pr["summary"]["compared"] == 0
     assert [i["level"] for i in pr["items"] if i["watch"]] == ["no_today"] * 15
+    fc = json.loads((tmp_path / "s" / "data" / "forecast.json").read_text())
+    assert fc["base"] is None and fc["next"] == [] and fc["alarms"] == []
 
 
 def test_cli_site(tmp_path, clock, capsys):

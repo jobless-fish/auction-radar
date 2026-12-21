@@ -18,7 +18,8 @@ from __future__ import annotations
 import math
 import sqlite3
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from functools import lru_cache
 from statistics import median
 
 from .timeutil import kst_day, shift_day
@@ -43,7 +44,8 @@ WATCH: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("새송이", "새송이", ()),
 )
 
-ROLLUP_DAYS = 45  # 집계를 다시 볼 기간(달력 일). 차트 28거래일 + 평소 7거래일을 넉넉히 덮는다
+ROLLUP_DAYS = 100  # 집계를 다시 볼 기간(달력 일). 정산 채우기(90일)와 예측 학습 기간을 덮는다
+SNAPSHOT_DAYS = 60  # 시세 화면이 읽는 지난 날(달력 일). 차트 28거래일 + 평소 7거래일을 넉넉히 덮는다
 SERIES_DAYS = 28  # 추이 차트(거래일)
 USUAL_DAYS = 7  # 평소 = 직전 7거래일 하루 값의 중앙값
 MIN_USUAL_DAYS = 3  # 이보다 적으면 평소를 내지 않는다
@@ -193,6 +195,7 @@ def rollup(conn: sqlite3.Connection, now: float) -> str:
 
 
 # ---- 품목 묶기 ----------------------------------------------------------------
+@lru_cache(maxsize=8192)
 def item_key(m: str, s: str) -> tuple[str, str, bool] | None:
     """(키, 보일 이름, 관심 품목인지). 관심 품목이 아니면 품목(중분류) 이름으로 묶는다."""
     for label, mm, subs in WATCH:
@@ -205,6 +208,60 @@ def item_key(m: str, s: str) -> tuple[str, str, bool] | None:
     if not m:
         return None
     return f"g:{m}", m, False
+
+
+# ---- 지난 날 읽기 (시세 화면과 예측이 함께 쓴다) ---------------------------------
+@dataclass
+class History:
+    """cells[키][기준 단위][날짜][출처] = [금액, 물량, 행 수]"""
+
+    cells: dict = field(default_factory=lambda: defaultdict(lambda: defaultdict(lambda: defaultdict(dict))))
+    labels: dict[str, tuple[str, bool]] = field(default_factory=dict)
+    groups: dict[str, str] = field(default_factory=dict)
+    days: list[str] = field(default_factory=list)
+
+
+def load_history(conn: sqlite3.Connection, start: str, end: str) -> History:
+    """daily_items에서 start ≤ 날짜 < end 를 품목 키로 묶어 읽는다."""
+    h = History()
+    seen: set[str] = set()
+    for r in conn.execute(
+        "SELECT trd_date, src, lclsf_nm, mclsf_nm, sclsf_nm, basis, amount, base, n FROM daily_items "
+        "WHERE trd_date >= ? AND trd_date < ?", (start, end)):
+        k = item_key(r["mclsf_nm"], r["sclsf_nm"])
+        if not k:
+            continue
+        key, label, watch = k
+        h.labels[key] = (label, watch)
+        h.groups.setdefault(key, r["lclsf_nm"])
+        cell = h.cells[key][r["basis"]][r["trd_date"]].setdefault(r["src"], [0.0, 0.0, 0])
+        cell[0] += r["amount"]
+        cell[1] += r["base"]
+        cell[2] += r["n"]
+        seen.add(r["trd_date"])
+    h.days = sorted(seen)
+    return h
+
+
+def day_value(cells: dict) -> tuple[float, str, int] | None:
+    """그날 값: 정산이 있으면 정산(확정), 없으면 낙찰 원본 집계. (원/단위, 출처, 행 수)"""
+    src = "settle" if "settle" in cells else "rt" if "rt" in cells else None
+    if src is None:
+        return None
+    a, b, n = cells[src]
+    p = _wavg(a, b)
+    return (p, src, n) if p is not None else None
+
+
+def pick_basis(per_basis: dict, live: dict | None = None) -> str:
+    """기준 단위: 지난 날과 오늘을 통틀어 행이 가장 많은 단위."""
+    use: dict[str, int] = defaultdict(int)
+    for b, per_day in per_basis.items():
+        for cells in per_day.values():
+            use[b] += max(c[2] for c in cells.values())
+    for b, pts in (live or {}).items():
+        use[b] += len(pts)
+    return max(use, key=lambda b: use[b]) if use else "kg"
 
 
 # ---- 화면 데이터 --------------------------------------------------------------
@@ -274,26 +331,10 @@ def snapshot(conn: sqlite3.Connection, now: int) -> dict:
     day_rows = dict(counts).get(cur, 0) if cur else 0
     ats = [p.at for p in live if p.at]
 
-    # 지난 날 집계: hist[key][basis][day][src] = [amount, base, n]
-    hist: dict = defaultdict(lambda: defaultdict(lambda: defaultdict(dict)))
-    labels: dict[str, tuple[str, bool]] = {}
-    lclsf: dict[str, str] = {}
-    trading_days: set[str] = set()
-    for r in conn.execute(
-        "SELECT trd_date, src, lclsf_nm, mclsf_nm, sclsf_nm, basis, amount, base, n FROM daily_items "
-        "WHERE trd_date >= ? AND trd_date < ?", (shift_day(anchor, -ROLLUP_DAYS * 2), anchor)):
-        k = item_key(r["mclsf_nm"], r["sclsf_nm"])
-        if not k:
-            continue
-        key, label, watch = k
-        labels[key] = (label, watch)
-        lclsf.setdefault(key, r["lclsf_nm"])
-        cell = hist[key][r["basis"]][r["trd_date"]].setdefault(r["src"], [0.0, 0.0, 0])
-        cell[0] += r["amount"]
-        cell[1] += r["base"]
-        cell[2] += r["n"]
-        trading_days.add(r["trd_date"])
-    days = sorted(trading_days)[-SERIES_DAYS:]
+    # 지난 날 집계
+    h = load_history(conn, shift_day(anchor, -SNAPSHOT_DAYS), anchor)
+    hist, labels, lclsf = h.cells, h.labels, h.groups
+    days = h.days[-SERIES_DAYS:]
     usual_days = days[-USUAL_DAYS:]
 
     live_by: dict = defaultdict(lambda: defaultdict(list))
@@ -308,14 +349,7 @@ def snapshot(conn: sqlite3.Connection, now: int) -> dict:
 
     def build(key: str) -> dict:
         label, watch = labels.get(key, (key[2:], key.startswith("w:")))
-        # 기준 단위: 지난 날과 오늘을 통틀어 행이 가장 많은 단위
-        use: dict[str, int] = defaultdict(int)
-        for b, per_day in hist[key].items():
-            for cells in per_day.values():
-                use[b] += max(c[2] for c in cells.values())
-        for b, pts in live_by[key].items():
-            use[b] += len(pts)
-        basis = max(use, key=lambda b: use[b]) if use else "kg"
+        basis = pick_basis(hist[key], live_by[key])
         per_day = hist[key].get(basis, {})
 
         series, check = [], None
@@ -323,11 +357,9 @@ def snapshot(conn: sqlite3.Connection, now: int) -> dict:
             cells = per_day.get(d)
             if not cells:
                 continue
-            src = "settle" if "settle" in cells else "rt"
-            a, b, n = cells[src]
-            p = _wavg(a, b)
-            if p is not None:
-                series.append({"d": d, "p": _r(p), "src": src, "n": n})
+            v = day_value(cells)
+            if v is not None:
+                series.append({"d": d, "p": _r(v[0]), "src": v[1], "n": v[2]})
             if "settle" in cells and "rt" in cells and cells["rt"][2] >= MIN_TODAY_TRADES:
                 rp, sp = _wavg(*cells["rt"][:2]), _wavg(*cells["settle"][:2])
                 if rp and sp:

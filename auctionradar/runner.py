@@ -1,7 +1,8 @@
 """상시 수집 루프 (auction-radar run).
 
-작업 네 가지를 각자 간격으로 돌린다.
-- 코드표(하루 한 번) → 실시간 경매(2분마다 증분, 한 시간마다 전체 재동기화) → 정산정보(3시간마다) → 정리(하루 한 번)
+작업 여섯 가지를 각자 간격으로 돌린다.
+- 코드표(하루 한 번) → 실시간 경매(2분마다 증분, 한 시간마다 전체 재동기화) → 정산정보(3시간마다)
+  → 시세 집계(10분마다) → 예측·채점(한 시간마다) → 정리(하루 한 번)
 
 실패하면 그 작업만 간격을 두 배씩 늘린다(최대 30분). 기관 서버가 멈춘 동안 같은 요청을 퍼붓지 않기 위해서다.
 - 인증키 문제: 모든 작업을 한 시간 쉬었다 다시 본다(포털 반영이 늦는 경우가 있다).
@@ -22,7 +23,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, fields
 
-from . import db, prices
+from . import db, forecast, prices
 from .api import KIND_LABEL, ApiError
 from .collect import Collector
 from .config import Settings
@@ -106,6 +107,7 @@ class Runner:
             Job("realtime", "실시간 경매", settings.poll_every_s, self._realtime, api="realtime"),
             Job("settle", "정산정보", settings.settle_every_s, self._settle, api="settle"),
             Job("rollup", "시세 집계", settings.rollup_every_s, self._rollup),
+            Job("forecast", "예측·채점", settings.forecast_every_s, self._forecast),
             Job("purge", "정리", settings.purge_every_s, self._purge),
         ]
         self._restore(load_status(conn))
@@ -174,9 +176,12 @@ class Runner:
     def _rollup(self) -> str:
         return prices.rollup(self.conn, self._now())
 
+    def _forecast(self) -> str:
+        return forecast.run(self.conn, self._now())
+
     def _purge(self) -> str:
         out = self.col.purge()  # type: ignore[union-attr]
-        names = {"trades": "낙찰", "settlements": "정산", "daily_items": "시세 집계", "calls": "호출 기록"}
+        names = {"trades": "낙찰", "settlements": "정산", "daily_items": "시세 집계", "forecasts": "예측", "calls": "호출 기록"}
         return "지움: " + ", ".join(f"{names.get(k, k)} {v:,}행" for k, v in out.items())
 
     # ---- 돌리기 -----------------------------------------------------------

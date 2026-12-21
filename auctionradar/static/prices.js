@@ -2,7 +2,8 @@
 // 공통 도구는 common.js(window.AR). 데이터의 글자는 모두 textContent로만 넣는다(innerHTML 없음).
 (() => {
   "use strict";
-  const { $, hm, mdhm, n, el, table, withTip, showTip, moveTip, hideTip, svg, renderStatus, kpi, start } = window.AR;
+  const { $, hm, mdhm, n, el, table, withTip, svg, renderStatus, kpi, start,
+    won, pct, md, wd, changeEl, niceRange, frame, yAxis, noneText, legend, hover } = window.AR;
 
   const LEVEL = {
     spike_up: ["spike-up", "▲ 급등"], up: ["up", "▲ 상승"], flat: ["flat", "– 보합"], down: ["down", "▼ 하락"],
@@ -13,14 +14,7 @@
   let selected = null;
   let data = null;
 
-  // ---- 숫자 ---------------------------------------------------------------
-  const won = (v) => (v === null || v === undefined ? "-"
-    : Math.abs(v) >= 100 ? Math.round(v).toLocaleString("ko-KR") : Number(v).toLocaleString("ko-KR", { maximumFractionDigits: 1 }));
   const per = (b) => `원/${b}`;
-  const pct = (c) => (c === null || c === undefined ? "-" : `${c > 0 ? "+" : ""}${(c * 100).toFixed(1)}%`);
-  const md = (d) => (d ? d.slice(5) : "-");
-  const WD = "일월화수목금토";
-  const wd = (d) => WD[new Date(`${d}T12:00:00Z`).getUTCDay()]; // 정오(UTC)는 어느 시간대로 봐도 같은 날이다
   const SRC = { settle: "정산정보", rt: "낙찰 원본 집계", live: "오늘 낙찰(잠정)" };
 
   function levelTip(item, m) {
@@ -39,80 +33,6 @@
     const b = el("span", `lvl ${cls}`, text);
     if (m) withTip(b, levelTip(item, m));
     return b;
-  }
-  // move(보합 범위)를 주면 그 안쪽의 작은 변화는 화살표를 회색으로 둔다
-  function changeEl(c, move) {
-    const s = el("span", "chg");
-    if (c === null || c === undefined) { s.textContent = "-"; return s; }
-    const dir = c >= 0.0005 ? "up" : c <= -0.0005 ? "down" : "flat";
-    const quiet = move !== undefined && Math.abs(c) < move;
-    const a = el("i", quiet ? "flat" : dir, dir === "up" ? "▲" : dir === "down" ? "▼" : "–");
-    a.setAttribute("aria-hidden", "true");
-    s.append(a, document.createTextNode(pct(c)));
-    return s;
-  }
-
-  // ---- 눈금 ----------------------------------------------------------------
-  function niceRange(a, b, count = 4) {
-    if (!Number.isFinite(a) || !Number.isFinite(b)) return [0, 1, [0, 1]];
-    if (a === b) { const d = Math.abs(a) * 0.1 || 1; a -= d; b += d; }
-    const raw = (b - a) / count;
-    const p = 10 ** Math.floor(Math.log10(raw));
-    const step = [1, 2, 2.5, 5, 10].map((k) => k * p).find((s) => s >= raw);
-    const lo = Math.floor(a / step) * step;
-    const hi = Math.ceil(b / step) * step;
-    const ticks = [];
-    for (let v = lo; v <= hi + step / 2; v += step) ticks.push(Number(v.toFixed(6)));
-    return [lo, hi, ticks];
-  }
-  function frame(box, label, m) {
-    box.replaceChildren();
-    const W = Math.max(260, box.clientWidth);
-    const H = Math.max(170, box.clientHeight);
-    const s = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": label });
-    return { s, W, H, iw: W - m.l - m.r, ih: H - m.t - m.b };
-  }
-  function yAxis(s, ticks, y, m, W) {
-    ticks.forEach((v, i) => {
-      s.append(svg("line", { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), class: i === 0 ? "base-line" : "grid-line" }));
-      const t = svg("text", { x: m.l - 6, y: y(v) + 4, "text-anchor": "end", class: "tick" });
-      t.textContent = won(v);
-      s.append(t);
-    });
-  }
-  function noneText(f, m, text) {
-    const t = svg("text", { x: m.l + f.iw / 2, y: m.t + f.ih / 2, "text-anchor": "middle", class: "none" });
-    t.textContent = text;
-    f.s.append(t);
-  }
-  function legend(box, entries) {
-    box.replaceChildren();
-    for (const [cls, text] of entries) {
-      const s = el("span", "lg");
-      s.append(el("i", cls), document.createTextNode(text));
-      box.append(s);
-    }
-  }
-  // 가까운 점 하나를 짚는 십자선과 말풍선
-  function hover(f, m, xs, onPick) {
-    const cross = svg("line", { y1: m.t, y2: m.t + f.ih, class: "cross", visibility: "hidden" });
-    const dot = svg("circle", { r: 5, class: "pick", visibility: "hidden" });
-    const hit = svg("rect", { x: m.l, y: m.t, width: f.iw, height: f.ih, class: "hit" });
-    f.s.append(cross, dot, hit);
-    const pick = (e) => {
-      const r = f.s.getBoundingClientRect();
-      const px = ((e.clientX - r.left) / r.width) * f.W;
-      let best = 0;
-      xs.forEach((x, i) => { if (Math.abs(x - px) < Math.abs(xs[best] - px)) best = i; });
-      const { x, y, text } = onPick(best);
-      cross.setAttribute("x1", x); cross.setAttribute("x2", x); cross.setAttribute("visibility", "visible");
-      dot.setAttribute("cx", x); dot.setAttribute("cy", y); dot.setAttribute("visibility", "visible");
-      showTip(e, text);
-      moveTip(e);
-    };
-    hit.addEventListener("mousemove", pick);
-    hit.addEventListener("mouseenter", pick);
-    hit.addEventListener("mouseleave", () => { cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); hideTip(); });
   }
   function usualLine(f, m, y, v, label) {
     f.s.append(svg("line", { x1: m.l, x2: m.l + f.iw, y1: y(v), y2: y(v), class: "usual" }));

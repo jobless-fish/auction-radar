@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>auction-radar · 다음 거래일 예측</title>
+<link rel="stylesheet" href="style.css">
+<script src="common.js" defer></script>
+<script src="forecast.js" defer></script>
+</head>
+<body class="viz-root">
+<header class="top">
+  <a class="brand" href="./" aria-label="auction-radar 처음으로">
+    <span class="logo" aria-hidden="true">AR</span>
+    <span class="brand-text"><strong>auction-radar</strong><small>전국 공영도매시장 경매 시세</small></span>
+  </a>
+  <nav class="tabs" aria-label="화면 고르기">
+    <a href="./">오늘 시세</a>
+    <a href="forecast.html" aria-current="page">예측</a>
+    <a href="ops.html">수집 운영</a>
+  </nav>
+  <div class="status" id="status" data-level="none" role="status" aria-live="polite">
+    <span class="status-icon" aria-hidden="true"></span><span id="status-text">불러오는 중</span>
+  </div>
+  <div class="updated" id="updated"></div>
+</header>
+
+<main>
+  <section class="kpis" id="kpis" aria-label="요약"></section>
+
+  <section class="pgrid">
+    <article class="card tall" id="card-table">
+      <header>
+        <h2>다음 거래일 예측 <small class="h-sub" id="t-sub"></small></h2>
+        <p class="hint">기준일(끝난 가장 최근 거래일) 값으로 그 품목의 다음 거래일 값을 맞힙니다. 앞세우는 값은 챔피언 모델의 예측입니다. 줄을 누르면 옆에 지난 성적이 보입니다.</p>
+        <div class="seg" role="tablist" aria-label="품목 묶음">
+          <button type="button" role="tab" data-group="watch" aria-selected="true">관심 품목 <small>가상 식당 기준</small></button>
+          <button type="button" role="tab" data-group="other" aria-selected="false">많이 거래된 품목</button>
+        </div>
+      </header>
+      <div class="body scroll"><table class="tbl price" id="tbl-next"></table></div>
+    </article>
+
+    <article class="card tall" id="card-detail" aria-live="polite">
+      <header>
+        <div class="d-head"><h2 id="d-title">품목</h2><span id="d-dir"></span></div>
+        <p class="hint" id="d-sub"></p>
+      </header>
+      <div class="body scroll">
+        <p class="note" id="d-empty" hidden></p>
+        <div id="d-body">
+        <div class="dnums" id="d-nums"></div>
+
+        <h3 class="sub">예측 대 실제 <small id="d-track-unit"></small></h3>
+        <div class="legend" id="legend-track"></div>
+        <div class="chart tall-chart" id="chart-track" aria-label="그때 챔피언이 낸 예측과 실제 값"></div>
+        <details class="as-table"><summary>표로 보기</summary><div class="scroll short"><table class="tbl" id="tbl-track"></table></div></details>
+
+        <h3 class="sub">세 모델의 이번 예측</h3>
+        <table class="tbl" id="tbl-models-item"></table>
+        <p class="note" id="d-note"></p>
+        </div>
+      </div>
+    </article>
+  </section>
+
+  <section class="grid fgrid">
+    <article class="card wide" id="card-score">
+      <header>
+        <h2>모델 성적 <small class="h-sub" id="s-sub"></small></h2>
+        <p class="hint">오차 = |예측 ÷ 실제 − 1|의 평균. 기준선 대비는 같은 품목·같은 날끼리 '어제 값 그대로'보다 오차를 얼마나 줄였는지입니다.</p>
+      </header>
+      <div class="body stack">
+        <div class="scroll x"><table class="tbl" id="tbl-score"></table></div>
+        <h3 class="sub">채점일별 오차</h3>
+        <div class="chart-col">
+          <div class="legend" id="legend-daily"></div>
+          <div class="chart" id="chart-daily" aria-label="채점일별 모델 오차"></div>
+          <details class="as-table"><summary>표로 보기</summary><div class="scroll short"><table class="tbl" id="tbl-daily"></table></div></details>
+        </div>
+      </div>
+    </article>
+
+    <article class="card" id="card-alarms">
+      <header>
+        <h2>경보</h2>
+        <p class="hint">자료나 성적이 평소와 달라지면 켜지고, 돌아오면 풀립니다(지난 14일).</p>
+      </header>
+      <div class="body scroll"><ul class="feed" id="list-alarms"></ul></div>
+    </article>
+
+    <article class="card wide" id="card-retrain">
+      <header>
+        <h2>재학습 기록 <small class="h-sub">학습 모델</small></h2>
+        <p class="hint" id="r-hint"></p>
+      </header>
+      <div class="body scroll"><table class="tbl" id="tbl-retrain"></table></div>
+    </article>
+
+    <article class="card" id="card-events">
+      <header>
+        <h2>교체·관문 기록</h2>
+        <p class="hint">챔피언 교체, 관문 탈락, 건너뛴 기준일.</p>
+      </header>
+      <div class="body scroll"><ul class="feed" id="list-events"></ul></div>
+    </article>
+  </section>
+</main>
+
+<footer class="foot">
+  자료: 공공데이터포털 · 한국농수산식품유통공사 전국 공영도매시장 실시간 경매정보·정산정보 (이용허락 제한 없음).
+  예측은 지난 시세만 보고 내는 참고 값입니다. 관심 품목 목록과 '가상 식당'은 설명을 위해 만든 가상 설정입니다.
+  <span id="foot-method"></span>
+</footer>
+<div class="tip" id="tip" role="tooltip" hidden></div>
+</body>
+</html>

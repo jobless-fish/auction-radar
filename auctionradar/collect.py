@@ -246,6 +246,13 @@ class Collector:
         self.conn.execute("DELETE FROM rollup_state WHERE trd_date < ?", (shift_day(today, -self.s.settle_retain_days),))
         out["daily_items"] = self.conn.total_changes - before
         before = self.conn.total_changes
+        old = shift_day(today, -self.s.settle_retain_days)
+        self.conn.execute("DELETE FROM forecasts WHERE base_date < ?", (old,))
+        out["forecasts"] = self.conn.total_changes - before
+        self.conn.execute("DELETE FROM model_events WHERE at < ?", (now - self.s.settle_retain_days * 86400,))
+        self.conn.execute("DELETE FROM alarms WHERE resolved_at < ?", (now - self.s.settle_retain_days * 86400,))
+        self.conn.execute("DELETE FROM models WHERE train_until < ? AND status != 'active'", (old,))
+        before = self.conn.total_changes
         self.conn.execute("DELETE FROM calls WHERE at < ?", (now - self.s.call_log_retain_days * 86400,))
         out["calls"] = self.conn.total_changes - before
         self.conn.commit()

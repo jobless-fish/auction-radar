@@ -1,4 +1,4 @@
-// auction-radar 화면 공통 도구 (시세 화면·운영 화면이 함께 쓴다).
+// auction-radar 화면 공통 도구 (시세·예측·운영 화면이 함께 쓴다).
 // 데이터의 글자는 모두 textContent로만 넣는다(innerHTML 없음). 외부 자원은 쓰지 않는다.
 (() => {
   "use strict";
@@ -158,6 +158,89 @@
     box.append(s);
   }
 
+  // ---- 숫자 ---------------------------------------------------------------
+  const won = (v) => (v === null || v === undefined ? "-"
+    : Math.abs(v) >= 100 ? Math.round(v).toLocaleString("ko-KR") : Number(v).toLocaleString("ko-KR", { maximumFractionDigits: 1 }));
+  const pct = (c) => (c === null || c === undefined ? "-" : `${c > 0 ? "+" : ""}${(c * 100).toFixed(1)}%`);
+  const md = (d) => (d ? d.slice(5) : "-");
+  const WD = "일월화수목금토";
+  const wd = (d) => WD[new Date(`${d}T12:00:00Z`).getUTCDay()]; // 정오(UTC)는 어느 시간대로 봐도 같은 날이다
+
+  // move(보합 범위)를 주면 그 안쪽의 작은 변화는 화살표를 회색으로 둔다
+  function changeEl(c, move) {
+    const s = el("span", "chg");
+    if (c === null || c === undefined) { s.textContent = "-"; return s; }
+    const dir = c >= 0.0005 ? "up" : c <= -0.0005 ? "down" : "flat";
+    const quiet = move !== undefined && Math.abs(c) < move;
+    const a = el("i", quiet ? "flat" : dir, dir === "up" ? "▲" : dir === "down" ? "▼" : "–");
+    a.setAttribute("aria-hidden", "true");
+    s.append(a, document.createTextNode(pct(c)));
+    return s;
+  }
+
+  // ---- 선 그래프 도구 (눈금·틀·범례·십자선) ----------------------------------------------------------------
+  function niceRange(a, b, count = 4) {
+    if (!Number.isFinite(a) || !Number.isFinite(b)) return [0, 1, [0, 1]];
+    if (a === b) { const d = Math.abs(a) * 0.1 || 1; a -= d; b += d; }
+    const raw = (b - a) / count;
+    const p = 10 ** Math.floor(Math.log10(raw));
+    const step = [1, 2, 2.5, 5, 10].map((k) => k * p).find((s) => s >= raw);
+    const lo = Math.floor(a / step) * step;
+    const hi = Math.ceil(b / step) * step;
+    const ticks = [];
+    for (let v = lo; v <= hi + step / 2; v += step) ticks.push(Number(v.toFixed(6)));
+    return [lo, hi, ticks];
+  }
+  function frame(box, label, m) {
+    box.replaceChildren();
+    const W = Math.max(260, box.clientWidth);
+    const H = Math.max(170, box.clientHeight);
+    const s = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": label });
+    return { s, W, H, iw: W - m.l - m.r, ih: H - m.t - m.b };
+  }
+  function yAxis(s, ticks, y, m, W, fmt = won) {
+    ticks.forEach((v, i) => {
+      s.append(svg("line", { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), class: i === 0 ? "base-line" : "grid-line" }));
+      const t = svg("text", { x: m.l - 6, y: y(v) + 4, "text-anchor": "end", class: "tick" });
+      t.textContent = fmt(v);
+      s.append(t);
+    });
+  }
+  function noneText(f, m, text) {
+    const t = svg("text", { x: m.l + f.iw / 2, y: m.t + f.ih / 2, "text-anchor": "middle", class: "none" });
+    t.textContent = text;
+    f.s.append(t);
+  }
+  function legend(box, entries) {
+    box.replaceChildren();
+    for (const [cls, text] of entries) {
+      const s = el("span", "lg");
+      s.append(el("i", cls), document.createTextNode(text));
+      box.append(s);
+    }
+  }
+  // 가까운 점 하나를 짚는 십자선과 말풍선
+  function hover(f, m, xs, onPick) {
+    const cross = svg("line", { y1: m.t, y2: m.t + f.ih, class: "cross", visibility: "hidden" });
+    const dot = svg("circle", { r: 5, class: "pick", visibility: "hidden" });
+    const hit = svg("rect", { x: m.l, y: m.t, width: f.iw, height: f.ih, class: "hit" });
+    f.s.append(cross, dot, hit);
+    const pick = (e) => {
+      const r = f.s.getBoundingClientRect();
+      const px = ((e.clientX - r.left) / r.width) * f.W;
+      let best = 0;
+      xs.forEach((x, i) => { if (Math.abs(x - px) < Math.abs(xs[best] - px)) best = i; });
+      const { x, y, text } = onPick(best);
+      cross.setAttribute("x1", x); cross.setAttribute("x2", x); cross.setAttribute("visibility", "visible");
+      dot.setAttribute("cx", x); dot.setAttribute("cy", y); dot.setAttribute("visibility", "visible");
+      showTip(e, text);
+      moveTip(e);
+    };
+    hit.addEventListener("mousemove", pick);
+    hit.addEventListener("mouseenter", pick);
+    hit.addEventListener("mouseleave", () => { cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); hideTip(); });
+  }
+
   // ---- 머리(상태)와 요약 칸 ---------------------------------------------
   function renderStatus(d, now) {
     const st = $("status");
@@ -211,5 +294,6 @@
   window.AR = Object.freeze({
     $, SVG, cadence, hm, mdhm, n, nowS, ago, until, sec, el, tag, table,
     showTip, moveTip, hideTip, withTip, svg, topRounded, niceMax, bars, renderStatus, kpi, start,
+    won, pct, md, wd, changeEl, niceRange, frame, yAxis, noneText, legend, hover,
   });
 })();

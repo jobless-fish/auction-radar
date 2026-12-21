@@ -43,7 +43,7 @@ def test_first_step_runs_every_job_and_saves_status(fake, conn, settings, clock)
     st = load_status(conn)
     assert st["state"] == "ok" and st["message"] == "정상"
     jobs = {j["name"]: j for j in st["jobs"]}
-    assert [j["name"] for j in st["jobs"]] == ["codes", "realtime", "settle", "rollup", "purge"]
+    assert [j["name"] for j in st["jobs"]] == ["codes", "realtime", "settle", "rollup", "forecast", "purge"]
     assert all(j["last_ok_at"] == clock.t and j["streak"] == 0 for j in jobs.values())
     assert "새 행 5/전체 5" in jobs["realtime"]["last_result"]
     assert "최근 2일 4쌍 다시" in jobs["settle"]["last_result"]  # 시장 2곳 × 2일
