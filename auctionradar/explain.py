@@ -452,7 +452,7 @@ def numbers(text: str) -> list[str]:
     s = _ID_RE.sub(" ", text)
     for name in _NAMES:
         s = s.replace(name, " ")
-    s = re.sub(r"\d+호점", " ", s)
+    s = re.sub(r"\d+(?:\s*[·・,、/~∼～-]\s*\d+)*\s*호점", " ", s)  # 3호점, 1·2·3호점, 1~3호점, 1, 2호점
     return [(m.group(1) or "").replace("−", "-") + m.group(2).replace(",", "") for m in _NUM_RE.finditer(s)]
 
 
