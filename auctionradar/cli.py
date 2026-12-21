@@ -10,7 +10,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
-from . import db, forecast, orders
+from . import db, explain, forecast, orders
 from .api import KIND_LABEL, ApiError
 from .collect import Collector, make_client
 from .config import KEY_ENV, load_settings, service_key
@@ -27,6 +27,15 @@ def _day(text: str) -> str:
         return valid_day(text)
     except ValueError as e:
         raise argparse.ArgumentTypeError(str(e)) from None
+
+
+def _draft(text: str) -> int:
+    """해설 번호: E3 또는 3."""
+    t = text.strip()
+    t = t[1:] if t[:1] in ("E", "e") else t
+    if not t.isdigit() or int(t) <= 0:
+        raise argparse.ArgumentTypeError(f"해설 번호는 E3이나 3처럼 주세요: {text}")
+    return int(t)
 
 
 def _key(interactive: bool) -> tuple[str | None, bool]:
@@ -183,11 +192,47 @@ def cmd_orders(conn, a, now: int) -> int:
         changes[item.strip()] = val.strip()
     try:
         res = orders.decide(conn, a.id, "approve" if a.ocmd == "approve" else "reject", by, now,
-                            changes=changes or None, note=a.note)
+                            changes=changes or None, note=a.note, draft=a.draft)
     except orders.DecisionError as e:
         print(f"결정하지 못했습니다: {e}", file=sys.stderr)
         return 3
     print(f"P{res['id']}: {orders.STATUS[res['status']]}" + (f" · 주문 O{res['order']}" if res.get("order") else ""))
+    return 0
+
+
+def cmd_explain(conn, a, now: int, client=None) -> int:
+    if a.ecmd == "run":
+        if a.dry_run:
+            bundle = explain.collect(conn, now)
+            print(f"[보내지 않음 · 확인용] 모델 {explain.model_name()} · 노력 {explain.EFFORT} · 근거 {len(bundle['facts'])}개 · "
+                  f"승인 대기 제안 {len(bundle['pending'])}건 · 근거 해시 {explain.facts_hash(bundle['facts'])[:12]}")
+            print("\n--- system ---\n" + explain.SYSTEM_PROMPT)
+            print("\n--- user ---\n" + explain.user_message(bundle["facts"]))
+            return 0
+        print("해설: " + explain.run(conn, now, client=client, force=a.force))
+        return 0
+    snap = explain.snapshot(conn, now)
+    st = snap["state"]
+    if st:
+        print(f"상태: {st['text']}")
+    cur = snap["current"]
+    if not cur:
+        print("아직 완료된 해설이 없습니다")
+        return 0
+    c = cur["checked"]
+    print(f"E{cur['id']} · {cur['served'] or cur['model']}{' (대체 모델)' if cur['fallback'] else ''}"
+          f"{' · 가상 응답(가짜 서버)' if cur['sim'] else ''} · 문장 {c['passed']}/{c['total']} 통과")
+    print(f"제목: {c['headline'] or '(검증에서 뺌)'}")
+    for p in c["points"]:
+        print(f"  [{'사실' if p['kind'] == 'fact' else '추정'}] {p['text']} ({', '.join(p['refs'])})")
+    for s in c["stores"]:
+        print(f"  {s['proposal']} {s['store_name']}: {s['summary'] or '(풀이 뺌)'}")
+        for ch in s["changes"]:
+            print(f"      초안 {ch['item']} {ch['from']:g} → {ch['qty']:g}kg · {ch['why']}")
+    for t in c["caveats"]:
+        print(f"  주의: {t}")
+    for d in c["dropped"]:
+        print(f"  검증에서 뺌 [{d['where']}] {d['why']}: {d['text']}")
     return 0
 
 
@@ -231,11 +276,19 @@ def _main(argv: list[str] | None, *, transport, now, sleep) -> int:
     oa.add_argument("--set", action="append", default=[], metavar="품목=kg")
     oa.add_argument("--note", default="", help="사유(수정할 때 필수)")
     oa.add_argument("--by", help="결정한 사람 (기본: cli:계정이름)")
+    oa.add_argument("--draft", type=_draft, metavar="E번호", help="참고한 Claude 해설 초안 번호(E3 또는 3, 감사 로그에 남김)")
     orj = osub.add_parser("reject", help="제안 반려(사유 필수)")
     orj.add_argument("id", type=int)
     orj.add_argument("--note", required=True)
     orj.add_argument("--by")
+    orj.add_argument("--draft", type=_draft, metavar="E번호")
     osub.add_parser("verify", help="감사 로그의 해시 사슬을 처음부터 다시 계산해 확인")
+    ex = sub.add_parser("explain", help="Claude 해설: 숫자를 근거로 급등 이유와 발주 초안을 설명 (키: ANTHROPIC_API_KEY)")
+    esub = ex.add_subparsers(dest="ecmd", required=True)
+    er = esub.add_parser("run", help="보낼 때가 됐으면 한 번 보낸다 (12시 뒤·그날 제안이 나온 뒤 하루 한 번)")
+    er.add_argument("--force", action="store_true", help="때를 기다리지 않고 지금 보낸다 (하루 상한은 지킴)")
+    er.add_argument("--dry-run", action="store_true", help="보내지 않고 보낼 근거와 프롬프트만 찍는다 (키 필요 없음)")
+    esub.add_parser("show", help="가장 최근 해설과 검증 결과")
     ad = sub.add_parser("admin-serve", help="관리자 승인 서버 (127.0.0.1만, Caddy 비밀번호 뒤에서 /admin/api 를 받는다)")
     ad.add_argument("--listen", default="127.0.0.1:18417")
     ad.add_argument("--origin", required=True, help="사이트 주소, 예: https://auction.example.org (다른 곳에서 온 쓰기 요청은 거절)")
@@ -261,6 +314,8 @@ def _main(argv: list[str] | None, *, transport, now, sleep) -> int:
 
     if a.cmd == "orders":
         return cmd_orders(conn, a, t)
+    if a.cmd == "explain":
+        return cmd_explain(conn, a, t)
     if a.cmd == "admin-serve":
         from .admin import serve
 

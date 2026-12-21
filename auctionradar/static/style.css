@@ -374,6 +374,50 @@ h3.sub small { font-weight: 500; color: var(--text-3); margin-left: 4px; }
 .cell-warn { color: var(--warning-ink); font-weight: 600; }
 .rules .f-text { color: var(--text-secondary); }
 
+/* Claude 해설 */
+.sim-banner { margin: 0 0 8px; padding: 7px 12px; border: 1px solid var(--warning); border-radius: 8px; background: var(--warning-soft); color: var(--text-primary); font-size: 12.5px; line-height: 1.5; }
+.sim-banner strong { color: var(--warning-ink); margin-right: 6px; }
+.sim-banner[hidden], .draft-box[hidden], .dropped[hidden] { display: none; }
+.x-head { font-size: 16px; font-weight: 700; margin: 4px 0 10px; line-height: 1.45; }
+.points { margin: 0; padding: 0 0 0 1.4em; display: grid; gap: 8px; }
+.points li { font-size: 13.5px; line-height: 1.6; padding-left: 2px; }
+.points li.empty { list-style: none; color: var(--text-3); margin-left: -1.4em; }
+.points .kind { display: inline-block; font-size: 11px; font-weight: 700; border-radius: 4px; padding: 0 6px; margin-right: 6px; line-height: 1.7; vertical-align: 1px; }
+.points .kind.fact { color: var(--accent-ink); background: var(--accent-soft); }
+.points .kind.guess { color: var(--warning-ink); background: var(--warning-soft); }
+.points li.guess .pt-text { color: var(--text-secondary); }
+.chips { display: inline-flex; gap: 3px; margin-left: 6px; flex-wrap: wrap; vertical-align: 1px; }
+.chip { font: inherit; font-size: 10.5px; font-weight: 600; line-height: 1.5; padding: 0 5px; border-radius: 4px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text-secondary); cursor: pointer; font-variant-numeric: tabular-nums; }
+.chip:hover { border-color: var(--accent); color: var(--accent-ink); }
+.chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.stores { display: grid; gap: 10px; }
+.store { border: 1px solid var(--grid); border-radius: 8px; padding: 8px 10px; }
+.st-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+.st-head .by { color: var(--text-3); font-size: 12px; }
+.st-sum { margin: 4px 0 6px; font-size: 12.5px; line-height: 1.5; color: var(--text-secondary); }
+.tbl.drafts td.diff { font-weight: 700; color: var(--accent-ink); }
+.tbl.drafts td:last-child { white-space: normal; min-width: 180px; }
+.tbl.drafts .why { color: var(--text-secondary); font-size: 12px; }
+.caveats { margin: 0; padding-left: 1.2em; font-size: 12.5px; line-height: 1.55; color: var(--text-secondary); }
+.dropped { margin-top: 14px; }
+.dropped summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--text-secondary); }
+.tbl.facts td.fid { font-variant-numeric: tabular-nums; color: var(--text-3); }
+.tbl.facts td.fid.used { color: var(--accent-ink); font-weight: 700; }
+.tbl.facts tr.hl td { background: var(--accent-soft); }
+.tbl.facts tr.hl td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+.draft-box { border: 1px dashed var(--accent); border-radius: 8px; padding: 8px 10px; margin: 6px 0 10px; background: var(--surface-1); }
+.dr-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+.dr-head .dr-at { color: var(--text-3); font-size: 12px; }
+.dr-sum { margin: 4px 0; font-size: 12.5px; color: var(--text-secondary); line-height: 1.5; }
+.dr-list { margin: 4px 0 6px; padding-left: 1.2em; font-size: 12.5px; line-height: 1.6; }
+.dr-list .diff { color: var(--accent-ink); }
+.dr-list .why { display: block; color: var(--text-3); font-size: 11.5px; }
+.dr-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.dr-row .hint { color: var(--text-3); font-size: 11.5px; flex: 1; min-width: 200px; }
+@media (forced-colors: active) {
+  .points .kind, .chip, .sim-banner { border: 1px solid CanvasText; }
+}
+
 /* 말풍선 */
 .tip {
   position: fixed; z-index: 20; pointer-events: none; background: var(--surface-1); color: var(--text-primary);

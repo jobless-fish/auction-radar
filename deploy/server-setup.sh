@@ -19,11 +19,15 @@
 #   6) 발주 승인 화면(/admin/): --set-admin으로 관리자 이름과 비밀번호를 정했을 때만 켠다.
 #      비밀번호는 caddy hash-password로 암호화한 값만 /etc/auction-radar/admin(root만 읽음)에 두고, Caddy가 확인한다.
 #      승인 서버(auction-radar-admin)는 127.0.0.1에서만 받는다.
+#   7) Claude 해설: auction-radar-explain.timer가 30분마다 확인하고, 12시 뒤 하루 한 번(상한 있음) Claude에 숫자만 보낸다.
+#      Claude API 키는 --set-claude-key로만 넣는다(화면에 보이지 않게). /etc/auction-radar/claude.env(root만 읽음)에 두고
+#      해설 서비스만 읽는다. 키가 없으면 아무것도 보내지 않는다. 해설은 아무것도 실행하지 않는다(주문은 사람의 승인으로만).
 #
 # 옵션
 #   --domain 주소   화면 주소 (기본: Caddyfile의 허브 주소 앞에 auction.을 붙인 것)
 #   --set-key       인증키를 다시 넣는다 (입력은 화면에 보이지 않는다. 비워 두면 키를 지운다)
 #   --set-admin     발주 승인 화면의 관리자 이름·비밀번호를 정한다 (비밀번호는 보이지 않게 두 번. 이름을 비우면 화면을 끈다)
+#   --set-claude-key  Claude API 키를 넣는다 (Claude Console에서 만든 키. 입력은 화면에 보이지 않는다. 비워 두면 키를 지운다)
 #   --no-autoupdate 자동 반영 타이머를 켜지 않는다
 #   --update        자동 반영이 부른다: 묻지 않고, 바뀐 것만 다시 설치한다
 #   --remove        서비스·Caddy 설정을 걷어 낸다 (DB와 코드는 남긴다). --purge를 더하면 모두 지운다
@@ -45,14 +49,15 @@ AUSER=auctionradar
 PYVER=3.12
 UV_PIN="uv==0.13.15"
 PY="$BASE/venv/bin/python"
-UNITS="auction-radar.service auction-radar-site.service auction-radar-site.timer auction-radar-update.service auction-radar-update.timer auction-radar-admin.service"
+UNITS="auction-radar.service auction-radar-site.service auction-radar-site.timer auction-radar-update.service auction-radar-update.timer auction-radar-admin.service auction-radar-explain.service auction-radar-explain.timer"
 
-MODE=setup DOMAIN="" SET_KEY="" SET_ADMIN="" AUTOUPDATE=on PURGE=""
+MODE=setup DOMAIN="" SET_KEY="" SET_ADMIN="" SET_CLAUDE="" AUTOUPDATE=on PURGE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --domain) DOMAIN="${2:-}"; shift 2 ;;
     --set-key) SET_KEY=1; shift ;;
     --set-admin) SET_ADMIN=1; shift ;;
+    --set-claude-key) SET_CLAUDE=1; shift ;;
     --no-autoupdate) AUTOUPDATE=off; shift ;;
     --update) MODE=update; shift ;;
     --remove) MODE=remove; shift ;;
@@ -64,7 +69,7 @@ done
 say() { printf '%s\n' "$*"; }
 die() { printf '실패: %s\n' "$*" >&2; exit 1; }
 run_systemctl() { [ -n "$TEST" ] || systemctl "$@"; }
-CODE_CHANGED=0 UNITS_CHANGED=0 KEY_CHANGED=0 CADDY_OK="" VENV_OK=""
+CODE_CHANGED=0 UNITS_CHANGED=0 KEY_CHANGED=0 CLAUDE_CHANGED=0 CADDY_OK="" VENV_OK=""
 
 check_root() {
   [ -n "$TEST" ] && return 0
@@ -104,6 +109,7 @@ step_dirs() {
 step_key() {
   [ "$MODE" = update ] && return 0
   if [ -f "$ETC/env" ] && [ -z "$SET_KEY" ]; then return 0; fi
+  if [ -n "$SET_CLAUDE" ] && [ -z "$SET_KEY" ]; then return 0; fi  # Claude 키만 넣으러 왔으면 묻지 않는다
   if [ ! -t 0 ]; then
     [ -n "$SET_KEY" ] && die "--set-key는 터미널에서 실행하세요"
     return 0
@@ -162,6 +168,29 @@ step_admin() {
   say "  관리자 '$name'을(를) 정했습니다. 비밀번호는 암호화한 값만 $ETC/admin 에 둡니다(root만 읽음)."
 }
 
+# Claude API 키: --set-claude-key일 때만 묻는다. 화면에 보이지 않게 받고, 어디에도 출력하지 않는다.
+# 해설 서비스만 읽는 파일(root만 읽음)에 둔다. 수집기·화면·승인 서버는 이 키를 받지 않는다
+step_claude_key() {
+  [ -n "$SET_CLAUDE" ] || return 0
+  [ -t 0 ] || die "--set-claude-key는 터미널에서 실행하세요"
+  local key=""
+  say "Claude API 키(sk-ant-로 시작)를 붙여 넣고 엔터를 한 번 누르세요 (화면에 보이지 않습니다. 비워 두면 키를 지워 해설을 끕니다):"
+  IFS= read -rs key || key=""
+  say ""
+  if [ -z "$key" ]; then
+    rm -f "$ETC/claude.env"; CLAUDE_CHANGED=1
+    say "  Claude 키를 지웠습니다: 해설은 아무것도 보내지 않습니다(해설 화면에 '키 없음')."
+    return 0
+  fi
+  printf '%s' "$key" | grep -qE '^sk-ant-[A-Za-z0-9_-]{20,300}$' || { key=""; die "Claude 키 모양이 이상합니다(sk-ant-로 시작하는지, 공백이 섞였는지 확인)"; }
+  (umask 077; printf 'ANTHROPIC_API_KEY=%s\n' "$key" > "$ETC/claude.env.new") && mv "$ETC/claude.env.new" "$ETC/claude.env"
+  [ -n "$TEST" ] || chown root:root "$ETC/claude.env"
+  chmod 600 "$ETC/claude.env"
+  key=""
+  CLAUDE_CHANGED=1
+  say "  Claude 키를 $ETC/claude.env 에 넣었습니다 (root만 읽음, 해설 서비스만 씀). 받았으니 다시 붙여 넣지 마세요."
+}
+
 admin_user() { [ -f "$ETC/admin" ] && awk 'NR==1 && NF==2 {print $1}' "$ETC/admin"; }
 
 # 전용 파이썬: 지금 커밋으로 아직 설치하지 않았을 때만 새로 만든다. 빈 DB로 화면 만들기까지 해 보고 바꿔 낀다
@@ -190,7 +219,10 @@ step_venv() {
   if ! { "$uv" venv -q --relocatable --python "$PYVER" --python-preference only-managed "$BASE/venv.new" \
          && "$uv" pip install -q --compile-bytecode --python "$BASE/venv.new/bin/python" "$SRC" \
          && env -u DATA_GO_KR_KEY "$BASE/venv.new/bin/python" -m auctionradar --db "$smoke/smoke.db" \
-              site --out "$smoke/site" --swap; } >"$smoke/log" 2>&1; then
+              site --out "$smoke/site" --swap \
+         && env -u ANTHROPIC_API_KEY "$BASE/venv.new/bin/python" -c "import anthropic" \
+         && env -u ANTHROPIC_API_KEY "$BASE/venv.new/bin/python" -m auctionradar --db "$smoke/smoke.db" explain run; } \
+       >"$smoke/log" 2>&1; then
     VENV_OK="파이썬 $PYVER·패키지 설치나 시험에 실패: $(tail -3 "$smoke/log" | tr '\n' ' ' | cut -c1-300)"
     rm -rf "$BASE/venv.new" "$BASE/.uvcache" "$smoke"
     return 1
@@ -238,7 +270,7 @@ step_units() {
     rm -f "$tmp"
   done
   [ "$UNITS_CHANGED" = 1 ] && run_systemctl daemon-reload
-  run_systemctl enable --now auction-radar.service auction-radar-site.timer >/dev/null 2>&1 \
+  run_systemctl enable --now auction-radar.service auction-radar-site.timer auction-radar-explain.timer >/dev/null 2>&1 \
     || die "서비스를 켜지 못했습니다: journalctl -u auction-radar 확인"
   if [ -n "$(admin_user)" ]; then
     run_systemctl enable --now auction-radar-admin.service >/dev/null 2>&1 \
@@ -256,6 +288,8 @@ step_units() {
   if [ "$CODE_CHANGED" = 1 ] || [ "$UNITS_CHANGED" = 1 ] || [ "$KEY_CHANGED" = 1 ]; then
     run_systemctl restart auction-radar.service
   fi
+  # Claude 키를 바꿨으면 해설 상태를 바로 고친다(보낼 때가 아니면 아무것도 보내지 않는다)
+  if [ "$CLAUDE_CHANGED" = 1 ]; then run_systemctl start --no-block auction-radar-explain.service; fi
   run_systemctl start --no-block auction-radar-site.service  # 첫 화면을 바로 만든다
 }
 
@@ -331,6 +365,7 @@ main() {
   step_dirs
   step_key
   step_admin
+  step_claude_key
   if ! step_venv; then
     [ -x "$PY" ] || die "$VENV_OK"
     say "  새 버전 설치는 실패해 지금 버전을 그대로 씁니다: $VENV_OK"
@@ -346,6 +381,9 @@ main() {
   local adm; adm=$(admin_user)
   if [ -n "$adm" ]; then say "  발주 승인 화면: https://$DOMAIN/admin/ (관리자 $adm, 승인 서버 127.0.0.1:$ADMIN_PORT)"
   else say "  발주 승인 화면: 꺼짐 (--set-admin으로 관리자를 정하면 켜집니다)"; fi
+  if [ -f "$ETC/claude.env" ]; then
+    say "  Claude 해설: 키 있음 ($ETC/claude.env, root만 읽음) · 12시 뒤 하루 한 번   기록: journalctl -u auction-radar-explain"
+  else say "  Claude 해설: 키 없음 · 꺼짐 (--set-claude-key로 키를 넣으면 켜집니다. 키가 없으면 아무것도 보내지 않습니다)"; fi
 }
 
 main

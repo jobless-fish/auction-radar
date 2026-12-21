@@ -21,7 +21,7 @@ from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-from . import db, orders
+from . import db, explain, orders
 from .orders import DecisionError
 
 log = logging.getLogger("auction-radar.admin")
@@ -99,8 +99,10 @@ class Handler(BaseHTTPRequestHandler):
         conn = self.server.connect()
         try:
             data = orders.snapshot(conn, int(self.server.now()))
+            drafts = explain.drafts_for(conn, {p["id"]: p["revision"] for p in data["current"] if p["status"] == "pending"})
         finally:
             conn.close()
+        data["drafts"] = drafts
         data["admin"] = True
         data["me"] = user
         data["cadence_s"] = 60
@@ -140,17 +142,20 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(body, dict):
             return self._send(400, {"error": "JSON 객체여야 합니다"})
         pid, action, rev = body.get("id"), body.get("action"), body.get("revision")
-        changes, note = body.get("changes"), body.get("note", "")
+        changes, note, draft = body.get("changes"), body.get("note", ""), body.get("draft")
         if not isinstance(pid, int) or isinstance(pid, bool) or not isinstance(action, str) \
                 or not isinstance(rev, int) or isinstance(rev, bool) or not isinstance(note, str):
             return self._send(400, {"error": "id·action·revision·note 형식이 이상합니다"})
+        if draft is not None and (not isinstance(draft, int) or isinstance(draft, bool) or draft <= 0):
+            return self._send(400, {"error": "draft는 해설 번호(정수)여야 합니다"})
         if changes is not None:
             if not isinstance(changes, dict) or len(changes) > 40 or not all(
                     isinstance(k, str) and isinstance(v, (int, float)) and not isinstance(v, bool) for k, v in changes.items()):
                 return self._send(400, {"error": "changes는 {품목: kg} 형식이어야 합니다"})
         conn = self.server.connect()
         try:
-            res = orders.decide(conn, pid, action, user, int(self.server.now()), revision=rev, changes=changes, note=note)
+            res = orders.decide(conn, pid, action, user, int(self.server.now()), revision=rev, changes=changes, note=note,
+                                draft=draft)
         except DecisionError as e:
             return self._send(409, {"error": str(e)})
         finally:

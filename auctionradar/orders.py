@@ -48,11 +48,12 @@ EDIT_CAP = 5.0  # 수정 상한: 제안의 5배(또는 포장 20개)
 NOTE_MAX = 200
 SYSTEM = "시스템"
 STORE_SIM = "가상 점포(시뮬레이션)"
+EXPLAINER = "Claude 해설"  # 6단계 해설이 감사 로그에 쓰는 기계 이름. 승인·반려는 할 수 없다
 META_DAY = "chain_day"
 META_COSTS = "chain_costs"
 STATUS = {"pending": "승인 대기", "approved": "승인", "edited": "수정 승인", "rejected": "반려", "expired": "만료"}
 ACTION = {"start": "시작", "propose": "제안", "approve": "승인", "edit": "수정 승인", "reject": "반려",
-          "expire": "만료", "legacy": "예전 방식 주문"}
+          "expire": "만료", "legacy": "예전 방식 주문", "draft": "해설 초안"}
 ZERO_HASH = "0" * 64
 _ACTOR_RE = re.compile(r"^[0-9A-Za-z가-힣_.:() -]{1,40}$")
 
@@ -477,18 +478,30 @@ def clean_note(text: object) -> str:
 
 def check_actor(actor: object) -> str:
     a = str(actor or "").strip()
-    if not _ACTOR_RE.match(a) or a in (SYSTEM, STORE_SIM):
+    if not _ACTOR_RE.match(a) or a in (SYSTEM, STORE_SIM, EXPLAINER):
         raise DecisionError("결정한 사람 이름이 올바르지 않습니다")
     return a
 
 
+def _draft_ok(conn: sqlite3.Connection, eid: int, pid: int) -> bool:
+    """해설 E{eid}가 이 제안의 초안을 냈는지(검증을 통과한 해설만)."""
+    r = conn.execute("SELECT checked FROM explanations WHERE id = ? AND status = 'ok'", (eid,)).fetchone()
+    if not r or not r["checked"]:
+        return False
+    return any(s.get("pid") == pid for s in json.loads(r["checked"]).get("stores", []))
+
+
 def decide(conn: sqlite3.Connection, pid: int, action: str, actor: str, now: int, *, revision: int | None = None,
-           changes: dict[str, float] | None = None, note: str = "") -> dict:
-    """승인(approve, 수정은 changes로)·반려(reject). 승인된 것만 주문이 된다. 결정은 되돌리지 않는다."""
+           changes: dict[str, float] | None = None, note: str = "", draft: int | None = None) -> dict:
+    """승인(approve, 수정은 changes로)·반려(reject). 승인된 것만 주문이 된다. 결정은 되돌리지 않는다.
+    draft: 관리자가 '초안 넣기'로 본 Claude 해설 번호. 감사 로그에 함께 남긴다(결정은 여전히 사람이 한다)."""
     actor = check_actor(actor)
     note = clean_note(note)
     if action not in ("approve", "reject"):
         raise DecisionError("모르는 결정입니다")
+    if draft is not None and not _draft_ok(conn, int(draft), pid):
+        raise DecisionError("이 제안에 대한 해설 초안이 아닙니다")
+    ref = {"draft": f"E{int(draft)}"} if draft is not None else {}
     with tx(conn):
         p = conn.execute("SELECT * FROM proposals WHERE id = ?", (pid,)).fetchone()
         if p is None:
@@ -506,7 +519,7 @@ def decide(conn: sqlite3.Connection, pid: int, action: str, actor: str, now: int
                 raise DecisionError("반려 사유를 적어 주세요")
             conn.execute("UPDATE proposals SET status = 'rejected', decided_at = ?, decided_by = ?, note = ?, "
                          "revision = revision + 1 WHERE id = ?", (now, actor, note, pid))
-            audit(conn, now, actor, "reject", f"P{pid}", {"store": st.name, "order_day": p["order_day"], "note": note})
+            audit(conn, now, actor, "reject", f"P{pid}", {"store": st.name, "order_day": p["order_day"], "note": note, **ref})
             return {"id": pid, "status": "rejected"}
         final = {i: l["suggested"] for i, l in lines.items()}
         diffs = []
@@ -535,7 +548,7 @@ def decide(conn: sqlite3.Connection, pid: int, action: str, actor: str, now: int
                      "revision = revision + 1 WHERE id = ?", (status, now, actor, note or None, total, pid))
         audit(conn, now, actor, "edit" if diffs else "approve", f"P{pid}", {
             "store": st.name, "order_day": p["order_day"], "order": f"O{oid}", "total": total,
-            "changes": diffs, "note": note or None})
+            "changes": diffs, "note": note or None, **ref})
         return {"id": pid, "status": status, "order": oid, "total": total}
 
 
@@ -589,6 +602,11 @@ def _proposal(conn: sqlite3.Connection, p: sqlite3.Row) -> dict:
 
 def _detail_text(action: str, d: dict) -> str:
     st = d.get("store") or ""
+    by = f" · Claude 초안 {d['draft']} 참고" if d.get("draft") else ""
+    if action == "draft":
+        ch = d.get("changes") or []
+        chs = ", ".join(f"{c['store']} {c['item']} {c['from']:g}→{c['to']:g}kg" for c in ch[:4]) + (" 외" if len(ch) > 4 else "")
+        return f"{', '.join(d.get('proposals') or [])} 초안 {len(ch)}줄({chs}) · 사람이 승인해야 주문" + (" · 가상 응답" if d.get("sim") else "")
     if action == "start":
         return d.get("note") or ""
     if action == "propose":
@@ -600,9 +618,9 @@ def _detail_text(action: str, d: dict) -> str:
         ch = d.get("changes") or []
         chs = ", ".join(f"{c['item']} {c['from']:g}→{c['to']:g}kg" for c in ch[:4]) + (" 외" if len(ch) > 4 else "")
         tot = f" · {d['total']:,}원" if d.get("total") is not None else ""
-        return f"{st} {d.get('order', '')}{tot}" + (f" · {chs}" if chs else "") + (f" · 사유: {d['note']}" if d.get("note") else "")
+        return f"{st} {d.get('order', '')}{tot}" + (f" · {chs}" if chs else "") + (f" · 사유: {d['note']}" if d.get("note") else "") + by
     if action == "reject":
-        return f"{st} · 사유: {d.get('note', '')}"
+        return f"{st} · 사유: {d.get('note', '')}{by}"
     if action == "expire":
         return f"{st} · {d.get('note', '')}"
     if action == "legacy":

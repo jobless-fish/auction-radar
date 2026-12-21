@@ -24,10 +24,12 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 SETUP = ROOT / "deploy" / "server-setup.sh"
 UNITS = ["auction-radar.service", "auction-radar-site.service", "auction-radar-site.timer",
-         "auction-radar-update.service", "auction-radar-update.timer", "auction-radar-admin.service"]
+         "auction-radar-update.service", "auction-radar-update.timer", "auction-radar-admin.service",
+         "auction-radar-explain.service", "auction-radar-explain.timer"]
 HUB = ("viewops-team.duckdns.org {\n    encode gzip\n    reverse_proxy 127.0.0.1:8765\n}\n\n"
        "news.viewops-team.duckdns.org {\n    respond \"news\"\n}\n")
 FAKE_KEY = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9%2B=="
+FAKE_CLAUDE = "sk-ant-api03-FAKE-deploy-test-Kq3Lm8Np2Rs7Tv5Wx9Yz"  # 시험용 가짜 키(실제 키 아님)
 
 pytestmark = pytest.mark.skipif(shutil.which("bash") is None, reason="bash가 없음")
 
@@ -95,6 +97,15 @@ def test_setup_fills_templates_and_adds_one_import(tmp_path):
     site = (tmp_path / "units" / "auction-radar-site.service").read_text()
     assert f'site --out "{tmp_path}/var/www/site" --swap --cadence 60' in site
     assert "EnvironmentFile" not in site and "RestrictAddressFamilies=AF_UNIX" in site  # 화면 만들기에는 키도 인터넷도 없다
+    # 해설: Claude 키 파일은 해설 서비스만 읽는다. 키가 없으면 아무것도 보내지 않는다
+    ex = (tmp_path / "units" / "auction-radar-explain.service").read_text()
+    assert f'-m auctionradar --db "{tmp_path}/var/db/auction.db" explain run' in ex and "Type=oneshot" in ex
+    assert f"EnvironmentFile=-{tmp_path}/etc/claude.env" in ex and f"{tmp_path}/etc/env" not in ex
+    assert "ProtectSystem=strict" in ex and "MemoryMax=350M" in ex
+    for other in ("auction-radar.service", "auction-radar-site.service", "auction-radar-admin.service"):
+        assert "claude.env" not in (tmp_path / "units" / other).read_text(), other
+    assert "OnCalendar=*-*-* *:07,37:00" in (tmp_path / "units" / "auction-radar-explain.timer").read_text()
+    assert "Claude 해설: 키 없음 · 꺼짐" in r.stdout and not (tmp_path / "etc" / "claude.env").exists()
     assert (tmp_path / "var" / "db").stat().st_mode & 0o777 == 0o700
     assert (tmp_path / "etc" / "domain").read_text().strip() == "auction.viewops-team.duckdns.org"
 
@@ -344,3 +355,37 @@ def test_real_caddy_guards_admin_and_passes_login_name(tmp_path):
         p.wait(timeout=10)
         srv.shutdown()
         srv.server_close()
+
+
+def test_set_claude_key_hidden_root_only_and_removable(tmp_path):
+    setup_tty(tmp_path, FAKE_KEY + "\n")
+    code, out, screen = setup_tty(tmp_path, FAKE_CLAUDE + "\n", "--set-claude-key")
+    assert code == 0, out
+    f = tmp_path / "etc" / "claude.env"
+    assert f.read_text() == f"ANTHROPIC_API_KEY={FAKE_CLAUDE}\n" and f.stat().st_mode & 0o777 == 0o600
+    assert FAKE_CLAUDE not in out and FAKE_CLAUDE not in screen  # 출력에도, 터미널 화면에도 안 보인다
+    assert "Claude 해설: 키 있음" in out and "다시 붙여 넣지 마세요" in out
+    assert (tmp_path / "etc" / "env").read_text() == f"DATA_GO_KR_KEY={FAKE_KEY}\n"  # 경매 인증키는 그대로
+    for p in (tmp_path / "units").iterdir():
+        assert FAKE_CLAUDE not in p.read_text()
+    assert FAKE_CLAUDE not in (tmp_path / "auction-radar.caddy").read_text()
+    # 다시 돌려도 묻지 않고 그대로, 비워 넣으면 지운다
+    assert setup(tmp_path).returncode == 0 and f.exists()
+    code, out, _ = setup_tty(tmp_path, "\n", "--set-claude-key")
+    assert code == 0 and not f.exists() and "Claude 해설: 키 없음" in out
+
+
+@pytest.mark.parametrize("typed", ["sk-proj-abcdefghijklmnopqrstuvwxyz0123", "sk-ant-short", "sk-ant-api03 has space 1234567890"])
+def test_bad_claude_key_is_refused_without_echo(tmp_path, typed):
+    code, out, screen = setup_tty(tmp_path, typed + "\n", "--set-claude-key")
+    assert code != 0 and "Claude 키 모양이 이상합니다" in out
+    assert typed not in out and typed not in screen
+    assert not (tmp_path / "etc" / "claude.env").exists()
+
+
+def test_set_claude_key_needs_terminal_and_does_not_ask_data_key(tmp_path):
+    r = setup(tmp_path, "--set-claude-key")
+    assert r.returncode != 0 and "터미널에서 실행하세요" in r.stderr
+    # Claude 키만 넣을 때는 경매 인증키를 묻지 않는다
+    code, out, _ = setup_tty(tmp_path, FAKE_CLAUDE + "\n", "--set-claude-key")
+    assert code == 0 and "공공데이터포털 인증키" not in out and not (tmp_path / "etc" / "env").exists()

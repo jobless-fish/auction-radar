@@ -11,9 +11,13 @@
     pending: ["승인 대기", "warn"], approved: ["승인", "ok"], edited: ["수정 승인", "ok"],
     rejected: ["반려", "down"], expired: ["만료", "muted"],
   };
-  const ACTION = { start: "시작", propose: "제안", approve: "승인", edit: "수정 승인", reject: "반려", expire: "만료", legacy: "예전 방식 주문" };
-  const MACHINE = new Set(["시스템", "가상 점포(시뮬레이션)"]);
-  const state = { data: null, loadedAt: 0, store: null, menu: null, edits: {}, editsFor: null, busy: false };
+  const ACTION = {
+    start: "시작", propose: "제안", approve: "승인", edit: "수정 승인", reject: "반려", expire: "만료", legacy: "예전 방식 주문",
+    draft: "해설 초안",
+  };
+  const MACHINE = new Set(["시스템", "가상 점포(시뮬레이션)", "Claude 해설"]);
+  // draft: 관리자가 '초안 넣기'를 누른 해설 {key: "제안id:revision", id: 해설 번호}. 결정을 보낼 때 함께 보내 감사 로그에 남긴다
+  const state = { data: null, loadedAt: 0, store: null, menu: null, edits: {}, editsFor: null, busy: false, draft: null };
 
   const kg = (v) => (v === null || v === undefined ? "-" : Number(v).toLocaleString("ko-KR", { maximumFractionDigits: 1 }));
   const pp = (r) => (r === null || r === undefined ? "-" : `${(r * 100).toFixed(1)}%`);
@@ -94,7 +98,7 @@
   }
 
   function edited(p) {
-    if (state.editsFor !== `${p.id}:${p.revision}`) { state.edits = {}; state.editsFor = `${p.id}:${p.revision}`; }
+    if (state.editsFor !== `${p.id}:${p.revision}`) { state.edits = {}; state.editsFor = `${p.id}:${p.revision}`; state.draft = null; }
     return Object.entries(state.edits).filter(([item, v]) => {
       const ln = p.lines.find((l) => l.item === item);
       return ln && Math.abs(Number(v) - ln.suggested) > 1e-9;
@@ -109,6 +113,7 @@
     const meta = $("p-meta");
     meta.replaceChildren();
     $("decide").hidden = true;
+    $("draft").hidden = true;
     if (!p) {
       $("p-sub").textContent = "";
       table(tbl, ["품목"], [], "아직 제안이 없습니다. 가상 체인은 수집기의 발주 작업이 처음 돌 때 시작하고, 매일 13시에 제안을 냅니다.");
@@ -197,9 +202,53 @@
 
     if (editable) {
       $("decide").hidden = false;
+      renderDraft(d, p);
       retotal();
       updateButtons(p);
     }
+  }
+
+  // ---- Claude 해설 초안 (관리자 화면에서만) -------------------------------------
+  // '초안 넣기'는 입력칸과 사유만 채운다. 주문은 사람이 승인 버튼을 눌러야 일어난다.
+  function renderDraft(d, p) {
+    const box = $("draft");
+    const dr = (d.drafts || {})[String(p.id)];
+    box.replaceChildren();
+    if (!dr || dr.revision !== p.revision) return;
+    const key = `${p.id}:${p.revision}`;
+    const used = state.draft && state.draft.key === key;
+    const head = el("div", "dr-head");
+    head.append(el("strong", "", `Claude 초안 E${dr.explain}`), el("span", "dr-at", mdhm(dr.at)));
+    if (dr.sim) head.append(el("span", "sig muted", "가상 응답"));
+    if (used) head.append(tag("ok", "넣음 · 아직 주문 아님"));
+    box.append(head);
+    if (dr.summary) box.append(el("p", "dr-sum", dr.summary));
+    const list = el("ul", "dr-list");
+    if (!dr.changes.length) list.append(el("li", "", "고칠 줄 없음: 제안 그대로가 낫다고 봤습니다."));
+    dr.changes.forEach((c) => {
+      const li = el("li");
+      li.append(el("strong", "", c.item), document.createTextNode(` ${kg(c.from)} → `), el("strong", "diff", `${kg(c.qty)}kg`),
+        el("span", "why", c.why));
+      list.append(li);
+    });
+    box.append(list);
+    const row = el("div", "dr-row");
+    const btn = el("button", "btn", used ? "초안 다시 넣기" : "초안 넣기");
+    btn.type = "button";
+    btn.disabled = state.busy;
+    btn.addEventListener("click", () => {
+      state.draft = { key, id: dr.explain };
+      dr.changes.forEach((c) => { state.edits[c.item] = String(c.qty); });
+      const note = $("d-note");
+      // 사유칸에는 초안이 든 이유만(초안 번호는 감사 로그가 따로 붙인다). 사람이 고쳐 쓸 수 있다
+      const why = dr.changes.length ? dr.changes.map((c) => `${c.item} ${c.why}`).join(" / ") : dr.summary;
+      if (!note.value.trim() && why) note.value = why.slice(0, 200);
+      renderProposal(state.data, A.nowS(), true);
+      msg(`초안 E${dr.explain}을 넣었습니다. 숫자와 사유를 확인한 뒤 승인해야 주문됩니다.`, true);
+    });
+    row.append(btn, el("span", "hint", "넣기만 합니다. 승인 버튼을 눌러야 주문되고, 결정은 내 이름과 초안 번호로 감사 로그에 남습니다."));
+    box.append(row);
+    box.hidden = false;
   }
 
   function updateButtons(p) {
@@ -208,7 +257,7 @@
     b.textContent = ch.length ? `수정 승인 (${ch.length}품목 바꿈)` : "승인";
     b.disabled = state.busy;
     $("btn-reject").disabled = state.busy;
-    $("btn-reset").disabled = state.busy || !ch.length;
+    $("btn-reset").disabled = state.busy || (!ch.length && !state.draft);
   }
 
   function msg(text, ok) {
@@ -236,13 +285,17 @@
       const r = await fetch("api/decide", {
         method: "POST", cache: "no-store", credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: p.id, action, revision: p.revision, changes: Object.keys(ch).length ? ch : null, note }),
+        body: JSON.stringify({
+          id: p.id, action, revision: p.revision, changes: Object.keys(ch).length ? ch : null, note,
+          ...(state.draft && state.draft.key === `${p.id}:${p.revision}` ? { draft: state.draft.id } : {}),
+        }),
       });
       const body = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(body.error || `요청 실패 (${r.status})`);
       msg(`${name}: ${STATUS[body.status]?.[0] || body.status} 처리했습니다${body.order ? ` · 주문 O${body.order}` : ""}.`, true);
       $("d-note").value = "";
       state.edits = {};
+      state.draft = null;
       await load();
     } catch (e) {
       msg(String(e.message || e), false);
@@ -482,6 +535,7 @@
     $("btn-reject").addEventListener("click", () => send("reject"));
     $("btn-reset").addEventListener("click", () => {
       state.edits = {};
+      state.draft = null;
       if (state.data) renderProposal(state.data, A.nowS(), true);
     });
   }

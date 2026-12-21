@@ -10,7 +10,7 @@ from pathlib import Path
 from .api import ApiError
 from .timeutil import kst_day, parse_kst
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
@@ -303,6 +303,31 @@ CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit_log
 BEGIN SELECT RAISE(ABORT, 'audit_log는 덧붙이기만 합니다'); END;
 CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit_log
 BEGIN SELECT RAISE(ABORT, 'audit_log는 덧붙이기만 합니다'); END;
+
+-- Claude 해설: 보낸 근거, 받은 답, 코드가 다시 본 검증 결과, 토큰 수·추정 비용. 보낸 것마다 한 줄
+CREATE TABLE IF NOT EXISTS explanations (
+    id          INTEGER PRIMARY KEY,
+    at          INTEGER NOT NULL,
+    day         TEXT NOT NULL,      -- 한국 날짜(하루 상한을 센다)
+    trigger     TEXT NOT NULL,      -- auto | force
+    status      TEXT NOT NULL,      -- ok | refused | invalid | error
+    model       TEXT NOT NULL,      -- 요청한 모델
+    served      TEXT,               -- 실제로 답한 모델(대체 모델이면 다르다)
+    fallback    INTEGER NOT NULL DEFAULT 0,
+    endpoint    TEXT,               -- 보낸 곳(api.anthropic.com이 아니면 가짜 서버 = 가상 응답)
+    sim         INTEGER NOT NULL DEFAULT 0,
+    facts_hash  TEXT NOT NULL,
+    facts       TEXT NOT NULL,      -- 보낸 근거(JSON)
+    pending     TEXT NOT NULL,      -- 검증에 쓴 승인 대기 제안(JSON)
+    output      TEXT,               -- 받은 답 그대로(JSON)
+    checked     TEXT,               -- 검증을 거친 결과(JSON)
+    usage       TEXT,
+    cost_usd    REAL,
+    ms          INTEGER,
+    error       TEXT,
+    request_id  TEXT
+);
+CREATE INDEX IF NOT EXISTS explanations_day ON explanations (day, status);
 
 -- 정산정보 수집 상태 (날짜 × 도매시장)
 CREATE TABLE IF NOT EXISTS settle_state (

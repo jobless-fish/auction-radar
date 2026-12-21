@@ -1,0 +1,35 @@
+# deploy/server-setup.sh가 @...@를 채워 /etc/systemd/system/에 둔다. 직접 고치지 말고 이 틀을 고친다.
+[Unit]
+Description=auction-radar Claude 해설 (숫자를 근거로 급등 이유와 발주 초안. 아무것도 실행하지 않는다)
+After=network-online.target auction-radar.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=auctionradar
+Group=auctionradar
+WorkingDirectory=@VAR@
+# Claude API 키는 이 파일에만 있다(root만 읽음, --set-claude-key). 수집기·화면·승인 서버는 이 키를 받지 않는다.
+# 키가 없으면 아무것도 보내지 않고 '키 없음'만 남긴다. 언제 보낼지(12시 뒤 하루 한 번, 상한)는 프로그램이 정한다
+EnvironmentFile=-@ETC@/claude.env
+ExecStart="@PY@" -m auctionradar --db "@VAR@/db/auction.db" explain run
+# 요청 하나가 5분까지, 재시도 2번
+TimeoutStartSec=1000
+Nice=15
+CPUQuota=30%
+MemoryHigh=250M
+MemoryMax=350M
+UMask=0022
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+ReadWritePaths=@VAR@

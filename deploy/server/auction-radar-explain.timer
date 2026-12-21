@@ -1,0 +1,10 @@
+[Unit]
+Description=auction-radar Claude 해설 30분마다 확인 (보낼 때가 아니면 아무것도 보내지 않는다)
+
+[Timer]
+OnCalendar=*-*-* *:07,37:00
+AccuracySec=30s
+Persistent=false
+
+[Install]
+WantedBy=timers.target
