@@ -29,12 +29,14 @@
 </header>
 
 <main>
+  <div class="intro scroll" data-pane="요약">
   <p class="guide"><strong>내일 쓸 재료를 얼마나 살까?</strong> <span>판매량·재고·경매가로 매장마다 살 양을 제안하고, 사람이 승인해야 그 제안대로 주문합니다.</span> <a class="next" href="explain.html">다음: Claude가 푼 오늘 상황</a></p>
   <p class="fiction" id="fiction"><span class="fx">가상</span> 매장·메뉴·레시피·판매·재고·발주는 설명을 위해 지어낸 <strong>가상 식당 체인</strong>입니다. 가격만 실제 경매가(시세 집계)이고, 경매가가 없는 품목은 금액에서 뺍니다. <span id="fiction-admin"></span></p>
   <section class="kpis" id="kpis" aria-label="요약"></section>
+  </div>
 
-  <section class="pgrid">
-    <article class="card tall" id="card-prop">
+  <section class="view two" data-view="제안과 원가">
+    <article class="card" id="card-prop" data-pane="발주 제안">
       <header>
         <h2>발주 제안 <small class="h-sub" id="p-sub"></small></h2>
         <p class="hint" id="p-hint">매일 13시에 매장마다 내일 아침 받을 양을 제안합니다. 사람이 18시까지 승인해야만 주문이 됩니다.</p>
@@ -58,7 +60,7 @@
       </div>
     </article>
 
-    <article class="card tall" id="card-cost">
+    <article class="card" id="card-cost" data-pane="메뉴 원가">
       <header>
         <h2>메뉴 원가 영향 <small class="h-sub" id="c-sub"></small></h2>
         <p class="hint">한 그릇 원가 = 레시피의 품목 g × 경매가 × 유통 배율 + 고정 재료비(고기·쌀·양념 등). 원가율 = 원가 ÷ 판매가. 줄을 누르면 아래에 레시피와 추이가 보입니다.</p>
@@ -67,7 +69,7 @@
         <table class="tbl price" id="tbl-cost"></table>
         <h3 class="sub" id="m-title">원가율 추이</h3>
         <div class="chart mid" id="chart-ratio" aria-label="고른 메뉴의 원가율 추이"></div>
-        <details class="as-table"><summary>표로 보기</summary><div class="scroll short"><table class="tbl" id="tbl-ratio"></table></div></details>
+        <details class="as-table"><summary>표로 보기</summary><div><table class="tbl" id="tbl-ratio"></table></div></details>
         <h3 class="sub">레시피와 원가 구성 <small id="m-sub"></small></h3>
         <table class="tbl recipe" id="tbl-recipe"></table>
         <p class="note" id="c-note"></p>
@@ -75,24 +77,8 @@
     </article>
   </section>
 
-  <section class="grid fgrid">
-    <article class="card wide" id="card-audit">
-      <header>
-        <h2>감사 로그 <small class="h-sub" id="a-sub"></small></h2>
-        <p class="hint">제안·승인·수정·반려·만료·예전 방식 주문을 모두 남깁니다. 덧붙이기만 하고(DB가 고치기·지우기를 막음), 행마다 앞 행의 해시를 이어 받아 중간이 바뀌면 드러납니다.</p>
-      </header>
-      <div class="body scroll"><table class="tbl" id="tbl-audit"></table></div>
-    </article>
-
-    <article class="card" id="card-hist">
-      <header>
-        <h2>지난 결정 <small class="h-sub">최근 28일</small></h2>
-        <p class="hint" id="h-hint"></p>
-      </header>
-      <div class="body scroll"><table class="tbl" id="tbl-hist"></table></div>
-    </article>
-
-    <article class="card wide" id="card-stock">
+  <section class="view wide-l" data-view="재고와 규칙">
+    <article class="card" id="card-stock" data-pane="재고">
       <header>
         <h2>재고 <small class="h-sub">지금 · kg (버티는 날)</small></h2>
         <p class="hint">버티는 날 = 지금 재고 ÷ 지난 7일 하루 평균 사용량. 내일까지 기한이 끝나는 양은 따로 적습니다.</p>
@@ -100,7 +86,7 @@
       <div class="body scroll"><table class="tbl" id="tbl-stock"></table></div>
     </article>
 
-    <article class="card" id="card-rules">
+    <article class="card" id="card-rules" data-pane="규칙">
       <header>
         <h2>정한 규칙</h2>
         <p class="hint">제안·승인·마감이 어떻게 돌아가는지.</p>
@@ -108,12 +94,32 @@
       <div class="body scroll"><ul class="feed rules" id="list-rules"></ul></div>
     </article>
   </section>
+
+  <section class="view wide-l" data-view="결정 기록">
+    <article class="card" id="card-audit" data-pane="감사 로그">
+      <header>
+        <h2>감사 로그 <small class="h-sub" id="a-sub"></small></h2>
+        <p class="hint">제안·승인·수정·반려·만료·예전 방식 주문을 모두 남깁니다. 덧붙이기만 하고(DB가 고치기·지우기를 막음), 행마다 앞 행의 해시를 이어 받아 중간이 바뀌면 드러납니다.</p>
+      </header>
+      <div class="body scroll"><table class="tbl" id="tbl-audit"></table></div>
+    </article>
+
+    <article class="card" id="card-hist" data-pane="지난 결정">
+      <header>
+        <h2>지난 결정 <small class="h-sub">최근 28일</small></h2>
+        <p class="hint" id="h-hint"></p>
+      </header>
+      <div class="body scroll"><table class="tbl" id="tbl-hist"></table></div>
+    </article>
+  </section>
 </main>
 
 <footer class="foot">
+  <details><summary>자료 출처와 계산 방법</summary><div class="foot-text">
   자료: 공공데이터포털 · 한국농수산식품유통공사 전국 공영도매시장 실시간 경매정보·정산정보 (이용허락 제한 없음).
   매장·메뉴·판매가·레시피·판매·재고·보관일·포장 단위·유통 배율은 모두 가상 설정이며, 실제 식당이나 회사와 관계없습니다.
   <span id="foot-method"></span>
+  </div></details>
 </footer>
 <div class="tip" id="tip" role="tooltip" hidden></div>
 </body>

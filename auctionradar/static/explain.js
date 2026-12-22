@@ -34,6 +34,7 @@
     if (!tr) return;
     document.querySelectorAll("#tbl-facts tr.hl").forEach((x) => x.classList.remove("hl"));
     tr.classList.add("hl");
+    A.showPane($("card-facts"));
     tr.scrollIntoView({ block: "center", behavior: "smooth" });
   }
 

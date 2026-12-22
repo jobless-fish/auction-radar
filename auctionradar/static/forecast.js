@@ -3,7 +3,7 @@
 (() => {
   "use strict";
   const { $, hm, mdhm, n, el, tag, table, withTip, svg, renderStatus, kpi, start,
-    won, pct, md, wd, changeEl, niceRange, frame, yAxis, noneText, legend, hover } = window.AR;
+    won, pct, md, wd, changeEl, niceRange, frame, yAxis, noneText, legend, hover, showPane } = window.AR;
 
   const MODELS = ["naive", "mean7", "ridge"];
   const SLOT = { naive: "m1", mean7: "m2", ridge: "m3" }; // 범주 색 1·2·3번. 모델마다 늘 같은 색
@@ -123,7 +123,7 @@
         selected = r.it.key;
         renderTable(d);
         renderDetail(d);
-        if (window.matchMedia("(max-width: 1100px)").matches) $("card-detail").scrollIntoView({ behavior: "smooth", block: "start" });
+        showPane($("card-detail"));
       };
       tr.addEventListener("click", pick);
       tr.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } });

@@ -7,7 +7,7 @@ from auctionradar import cli, db
 from auctionradar.collect import Collector, make_client
 from auctionradar.ops import health, snapshot
 from auctionradar.runner import Runner
-from auctionradar.site import export_site, publish_site
+from auctionradar.site import STATIC_DIR, export_site, publish_site
 from conftest import KEY, gateway_error, settle_row, trade
 
 
@@ -139,6 +139,21 @@ def test_empty_db_still_renders(tmp_path, settings, clock):
     assert hm["items"] == [] and hm["approval"] is None and hm["explain"] is None and hm["day"]["date"] is None
     ex = json.loads((tmp_path / "s" / "data" / "explain.json").read_text())
     assert ex["state"] is None and ex["latest"] is None and ex["metrics"]["cost"] == 0
+
+
+def test_pages_scroll_only_inside_sections():
+    """전체 스크롤이 없으니, 카드마다 스크롤 칸이 꼭 하나 있어야 내용이 잘리지 않는다."""
+    css = (STATIC_DIR / "style.css").read_text(encoding="utf-8")
+    assert "height: 100dvh; overflow: hidden" in css
+    pages = sorted(STATIC_DIR.glob("*.html"))
+    assert len(pages) == 6
+    for page in pages:
+        html = page.read_text(encoding="utf-8")
+        cards = re.findall(r'<article class="card[^>]*>.*?</article>', html, re.S)
+        assert cards and 'data-view="' in html, page.name
+        for card in cards:
+            assert "data-pane=" in card.split(">", 1)[0], (page.name, card[:80])
+            assert len(re.findall(r'class="[^"]*\bscroll\b', card)) == 1, (page.name, card[:80])
 
 
 def test_cli_site(tmp_path, clock, capsys):

@@ -365,10 +365,132 @@
     setInterval(load, Math.max(15, cadence) * 1000);
     if (tick) setInterval(() => { if (data && Date.now() - loadedAt > 5000) draw(tick); }, 10000);
     let rz = 0;
+    if (resize) window.addEventListener("ar:layout", () => { if (data) draw(resize); });
     if (resize) window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { if (data) draw(resize); }, 150); });
   }
 
+  // ---- 화면 나누기: 전체 스크롤 없이 한 화면에 맞춘다 ----
+  // 넓으면 묶음(data-view)을 하나씩, 좁거나 낮으면 섹션(data-pane)을 하나씩 보인다. 넘치는 내용은 섹션 안에서 스크롤한다
+  const NARROW = window.matchMedia("(max-width: 1100px), (max-height: 560px)");
+  let showPane = () => {};
+  function panes() {
+    const main = document.querySelector("main");
+    const parts = [...main.querySelectorAll("[data-pane]")];
+    const views = [...main.querySelectorAll("[data-view]")];
+    if (!views.length) return;
+    const nav = el("nav", "panes");
+    nav.setAttribute("aria-label", "이 화면의 섹션");
+    main.insertBefore(nav, views[0]);
+    const names = [...new Set(parts.map((p) => p.dataset.pane))];
+    let pane = names[0];
+    let view = views[0].dataset.view;
+    function apply() {
+      const narrow = NARROW.matches;
+      main.dataset.mode = narrow ? "pane" : "wide";
+      for (const p of parts) p.classList.toggle("off", narrow && p.dataset.pane !== pane);
+      for (const v of views) v.classList.toggle("off", narrow ? !v.querySelector("[data-pane]:not(.off)") : v.dataset.view !== view);
+      const list = narrow ? names : views.map((v) => v.dataset.view);
+      nav.hidden = list.length < 2;
+      nav.replaceChildren(...list.map((t) => {
+        const b = el("button", "", t);
+        b.type = "button";
+        b.setAttribute("aria-pressed", t === (narrow ? pane : view) ? "true" : "false");
+        b.addEventListener("click", () => {
+          if (narrow) pane = t; else view = t;
+          apply();
+          nav.querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
+        });
+        return b;
+      }));
+      const on = nav.querySelector('[aria-pressed="true"]');
+      if (on) nav.scrollLeft = on.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2;
+      window.dispatchEvent(new Event("ar:layout"));  // 숨어 있던 차트를 제 크기로 다시 그린다
+    }
+    showPane = (node) => {
+      const p = node.closest("[data-pane]");
+      const v = node.closest("[data-view]");
+      if ((!p || p.dataset.pane === pane) && (!v || v.dataset.view === view)) return;
+      if (p) pane = p.dataset.pane;
+      if (v) view = v.dataset.view;
+      apply();
+    };
+    NARROW.addEventListener("change", apply);
+    apply();
+  }
+
+  // ---- 섹션 안 스크롤: 기본 막대 대신 얇은 막대, 더 있으면 아래(오른쪽)를 흐리게 ----
+  function scrollUi(box) {
+    const host = box.parentElement;
+    host.classList.add("sb-host");
+    const bars = ["y", "x"].map((axis) => {
+      const bar = el("div", `sbar ${axis}`);
+      const fade = el("div", `sfade ${axis}`);
+      const thumb = el("i");
+      bar.setAttribute("aria-hidden", "true");
+      fade.setAttribute("aria-hidden", "true");
+      bar.append(thumb);
+      host.append(fade, bar);
+      const y = axis === "y";
+      const size = () => (y ? [box.clientHeight, box.scrollHeight, box.scrollTop] : [box.clientWidth, box.scrollWidth, box.scrollLeft]);
+      const go = (v) => { if (y) box.scrollTop = v; else box.scrollLeft = v; };
+      let len = 0;
+      let grab = null;
+      bar.addEventListener("pointerdown", (e) => {
+        const at = y ? e.offsetY : e.offsetX;
+        const [view, all, pos] = size();
+        if (e.target !== thumb) go(((at - len / 2) / (view - len)) * (all - view));  // 막대 밖을 누르면 그 자리로
+        grab = { from: y ? e.clientY : e.clientX, pos: e.target === thumb ? pos : size()[2] };
+        bar.setPointerCapture(e.pointerId);
+        bar.classList.add("drag");
+        e.preventDefault();
+      });
+      bar.addEventListener("pointermove", (e) => {
+        if (!grab) return;
+        const [view, all] = size();
+        go(grab.pos + (((y ? e.clientY : e.clientX) - grab.from) * (all - view)) / Math.max(1, view - len));
+      });
+      const drop = () => { grab = null; bar.classList.remove("drag"); };
+      bar.addEventListener("pointerup", drop);
+      bar.addEventListener("pointercancel", drop);
+      bar.addEventListener("wheel", (e) => { box.scrollTop += e.deltaY; box.scrollLeft += e.deltaX; }, { passive: true });
+      return () => {
+        const [view, all, pos] = size();
+        const over = view > 0 && all - view > 2 && getComputedStyle(box)[y ? "overflowY" : "overflowX"] !== "visible";
+        bar.hidden = !over;
+        fade.hidden = !over || all - view - pos < 4;
+        if (!over) return false;
+        const top = box.offsetTop;
+        const left = box.offsetLeft;
+        len = Math.max(28, (view * view) / all);
+        const off = (pos / (all - view)) * (view - len);
+        const px = (n1, k, v) => { n1.style[k] = `${v}px`; };
+        if (y) {
+          px(bar, "top", top); px(bar, "height", view); px(bar, "left", left + box.clientWidth - 11);
+          px(thumb, "height", len); thumb.style.transform = `translateY(${off}px)`;
+          px(fade, "top", top + view - 40); px(fade, "left", left); px(fade, "width", box.clientWidth);
+        } else {
+          px(bar, "left", left); px(bar, "width", view); px(bar, "top", top + box.clientHeight - 11);
+          px(thumb, "width", len); thumb.style.transform = `translateX(${off}px)`;
+          px(fade, "left", left + view - 32); px(fade, "top", top); px(fade, "height", box.clientHeight);
+        }
+        return true;
+      };
+    });
+    let raf = 0;
+    const update = () => { raf = 0; const over = bars.map((f) => f()).some(Boolean); if (over) box.tabIndex = 0; else box.removeAttribute("tabindex"); };
+    const soon = () => { if (!raf) raf = requestAnimationFrame(update); };
+    box.addEventListener("scroll", soon, { passive: true });
+    const ro = new ResizeObserver(soon);
+    ro.observe(box);
+    for (const c of box.children) ro.observe(c);
+    new MutationObserver(soon).observe(box, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "hidden"] });
+    soon();
+  }
+  panes();
+  document.querySelectorAll(".scroll").forEach(scrollUi);
+
   window.AR = Object.freeze({
+    showPane: (node) => showPane(node),
     $, SVG, cadence, hm, mdhm, n, nowS, ago, until, sec, el, tag, table,
     showTip, moveTip, hideTip, withTip, svg, topRounded, niceMax, bars, renderStatus, kpi, start,
     won, pct, md, wd, changeEl, amount, volumeText, niceRange, frame, yAxis, noneText, legend, hover,

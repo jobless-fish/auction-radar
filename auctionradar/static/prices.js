@@ -2,7 +2,7 @@
 // 공통 도구는 common.js(window.AR). 데이터의 글자는 모두 textContent로만 넣는다(innerHTML 없음).
 (() => {
   "use strict";
-  const { $, hm, n, el, table, withTip, svg, renderStatus, kpi, start,
+  const { $, hm, n, el, table, withTip, svg, renderStatus, kpi, showPane, start,
     won, pct, md, wd, changeEl, amount, niceRange, frame, yAxis, noneText, legend, hover,
     per, srcText, trendLegend, usualLine, trendChart } = window.AR;
 
@@ -197,7 +197,7 @@
         selected = it.key;
         renderTable(d);
         renderDetail(d);
-        if (window.matchMedia("(max-width: 1100px)").matches) $("card-detail").scrollIntoView({ behavior: "smooth", block: "start" });
+        showPane($("card-detail"));
       };
       tr.addEventListener("click", pick);
       tr.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } });
@@ -278,7 +278,7 @@
       let want = "";
       try { want = decodeURIComponent(location.hash.slice(1)); } catch { /* 잘못된 주소는 무시 */ }
       const hit = d.items.find((i) => i.watch && i.label === want);
-      if (hit) selected = hit.key;
+      if (hit) { selected = hit.key; showPane($("card-detail")); }
     }
     data = d;
     if (!d.items.some((i) => i.key === selected)) selected = null;

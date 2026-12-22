@@ -29,38 +29,42 @@
 </header>
 
 <main>
+  <div class="intro scroll" data-pane="요약">
   <p class="guide"><strong>이 숫자들을 믿어도 되나?</strong> <span>경매 자료가 제때 들어오는지, 실패하면 어떻게 다시 받는지 그대로 보여 줍니다.</span> <a class="next" href="./">처음: 한눈에 보기</a></p>
   <section class="kpis" id="kpis" aria-label="요약"></section>
+  </div>
 
-  <section class="grid">
-    <article class="card" id="card-jobs">
+  <section class="view quad" data-view="수집 상태">
+    <article class="card" id="card-jobs" data-pane="수집 작업">
       <header><h2>수집 작업</h2><p class="hint">작업마다 간격이 따로 있고, 실패하면 그 작업만 간격을 늘려 다시 봅니다(실시간은 4분부터 최대 30분, 정산·코드표는 30분 뒤부터). 오류에 마우스를 올리면 전체 문구가 보입니다.</p></header>
       <div class="body scroll"><table class="tbl" id="tbl-jobs"></table></div>
     </article>
 
-    <article class="card" id="card-calls">
-      <header><h2>오늘 시간대별 API 호출</h2><p class="hint">KST 기준. 실패는 빨간 칸으로 위에 쌓입니다.</p></header>
-      <div class="body">
-        <div class="legend" id="legend-calls"></div>
-        <div class="chart" id="chart-calls"></div>
-        <details class="as-table"><summary>표로 보기</summary><div class="scroll short"><table class="tbl" id="tbl-calls"></table></div></details>
-      </div>
-    </article>
-
-    <article class="card" id="card-apis">
+    <article class="card" id="card-apis" data-pane="API 응답">
       <header><h2>API별 응답 (오늘)</h2><p class="hint">응답 시간은 성공한 호출만. 예산은 API마다 하루 따로 셉니다.</p></header>
       <div class="body scroll"><table class="tbl" id="tbl-apis"></table></div>
     </article>
 
-    <article class="card" id="card-trades">
-      <header><h2>최근 24시간 낙찰 건수</h2><p class="hint">낙찰일시 기준, 한 시간 단위.</p></header>
-      <div class="body">
-        <div class="chart" id="chart-trades"></div>
-        <details class="as-table"><summary>표로 보기</summary><div class="scroll short"><table class="tbl" id="tbl-trades"></table></div></details>
+    <article class="card" id="card-calls" data-pane="API 호출">
+      <header><h2>오늘 시간대별 API 호출</h2><p class="hint">KST 기준. 실패는 빨간 칸으로 위에 쌓입니다.</p></header>
+      <div class="body scroll fit">
+        <div class="legend" id="legend-calls"></div>
+        <div class="chart" id="chart-calls"></div>
+        <details class="as-table"><summary>표로 보기</summary><div><table class="tbl" id="tbl-calls"></table></div></details>
       </div>
     </article>
 
-    <article class="card" id="card-rt">
+    <article class="card" id="card-trades" data-pane="낙찰 건수">
+      <header><h2>최근 24시간 낙찰 건수</h2><p class="hint">낙찰일시 기준, 한 시간 단위.</p></header>
+      <div class="body scroll fit">
+        <div class="chart" id="chart-trades"></div>
+        <details class="as-table"><summary>표로 보기</summary><div><table class="tbl" id="tbl-trades"></table></div></details>
+      </div>
+    </article>
+  </section>
+
+  <section class="view even" data-view="모인 자료">
+    <article class="card" id="card-rt" data-pane="실시간 자료">
       <header><h2>실시간 경매 날짜별 상태</h2><p class="hint">2분마다 뒤에 붙은 행만(증분), 한 시간마다 그날 전체를 다시 받아(재동기화) 놓친 행이 없는지 셉니다.</p></header>
       <div class="body scroll">
         <table class="tbl" id="tbl-rt"></table>
@@ -69,17 +73,19 @@
       </div>
     </article>
 
-    <article class="card" id="card-settle">
+    <article class="card" id="card-settle" data-pane="정산 자료">
       <header><h2>정산정보 수집 현황 (최근 14일)</h2><p class="hint">칸 하나 = 그날 그 시장. 진할수록 행이 많습니다. 빈 점선 칸은 아직 받지 않은 곳입니다.</p></header>
       <div class="body scroll"><div class="heat" id="heat-settle"></div></div>
     </article>
+  </section>
 
-    <article class="card wide" id="card-log">
+  <section class="view wide-l" data-view="호출 기록과 오류">
+    <article class="card" id="card-log" data-pane="호출 기록">
       <header><h2>최근 호출 기록</h2><p class="hint">요청 조건만 남깁니다. 인증키는 기록하지 않습니다.</p></header>
       <div class="body scroll"><table class="tbl" id="tbl-log"></table></div>
     </article>
 
-    <article class="card" id="card-errors">
+    <article class="card" id="card-errors" data-pane="오류">
       <header><h2>최근 오류</h2></header>
       <div class="body scroll"><table class="tbl" id="tbl-errors"></table></div>
     </article>
@@ -87,9 +93,11 @@
 </main>
 
 <footer class="foot">
+  <details><summary>자료 출처와 계산 방법</summary><div class="foot-text">
   자료: 공공데이터포털 · 한국농수산식품유통공사 전국 공영도매시장 실시간 경매정보·정산정보·코드표 (이용허락 제한 없음).
   인증키는 서버의 root 전용 파일에만 있고 이 화면과 데이터 파일에는 들어가지 않습니다.
   <span id="foot-settings"></span>
+  </div></details>
 </footer>
 <div class="tip" id="tip" role="tooltip" hidden></div>
 </body>

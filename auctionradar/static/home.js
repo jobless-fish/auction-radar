@@ -2,7 +2,7 @@
 // 품목 세부는 경매 → 시세 → 원가 → 발주 → 승인 순서다. 문제와 제안의 문장은 서버(advice.py)가 만든다.
 (() => {
   "use strict";
-  const { $, el, table, n, won, md, wd, hm, mdhm, changeEl, amount, volumeText, legend, renderStatus, kpi, per, srcText, trendLegend, trendChart, start } = window.AR;
+  const { $, el, table, n, won, md, wd, hm, mdhm, changeEl, amount, volumeText, legend, renderStatus, kpi, showPane, per, srcText, trendLegend, trendChart, start } = window.AR;
   const STEPS = ["s-auction", "s-price", "s-cost", "s-order", "s-approve"];
   const LEVEL = { spike_up: "급등", up: "상승", flat: "평소와 비슷", down: "하락", spike_down: "급락" };
   const kg = (v) => Number(v).toLocaleString("ko-KR", { maximumFractionDigits: 1 });
@@ -39,17 +39,19 @@
       b.dataset.id = id;
       b.setAttribute("aria-pressed", x === it ? "true" : "false");
       b.append(el("strong", "", x.label), changeEl(x.change, d.move), el("span", "t-price", `${won(x.today.price)}${per(x.basis)}`),
-        el("span", "t-vol", volumeText(x.volume, x.basis)));
+        el("span", "t-vol", tileVolume(x)));
+      b.title = volumeText(x.volume, x.basis);
       b.addEventListener("click", () => choose(id, "pick"));
       return b;
     }));
     const vols = d.items.map((x) => x.volume).filter(Boolean);
     const short = vols.length && vols.every((v) => v.usual === null);
     $("board-note").textContent = [
-      board.length ? "칸에 색이 깔린 품목은 평소보다 크게 벗어난 급등·급락입니다." : "오늘 낙찰이 들어오면 품목이 채워집니다.",
+      board.length ? "시황판에서 색이 깔린 칸은 평소보다 크게 벗어난 급등·급락입니다." : "",
       short ? `평소 물량과의 비교는 낙찰 기록이 ${d.min_usual_days}거래일 쌓이면 나타납니다(지금 ${Math.max(...vols.map((v) => v.days))}일).` : "",
       board.length && d.absent.length ? `오늘 견줄 값이 없는 품목: ${d.absent.join(", ")}.` : "",
     ].filter(Boolean).join(" ");
+    if (!board.length) $("pick").replaceChildren(el("p", "note", "오늘 낙찰이 들어오면 품목이 채워집니다."));
     const day = d.day;
     $("day").textContent = day.date
       ? `${md(day.date)} (${wd(day.date)}) 거래일 · ${day.state === "진행 중" ? `경매 진행 중, ${hm(day.last_at)}까지` : "경매 마감"} · 전체 낙찰 ${n(day.trades)}건`
@@ -124,6 +126,12 @@
       it.series.slice().reverse().map((p) => [`${p.d} (${wd(p.d)})`, won(p.p), srcText(p)]), "아직 없음");
   }
 
+  // 칸이 좁아 물량은 짧게: 평소와 다르면 방향, 아니면 양. 자세한 말은 마우스를 올리거나 세부에서 본다
+  function tileVolume(x) {
+    const v = x.volume;
+    if (!v || !v.done) return "";
+    return v.level === "more" ? "물량 ▲" : v.level === "less" ? "물량 ▼" : amount(v.now, x.basis);
+  }
   function renderExplain(d) {
     const e = d.explain;
     $("e-line").hidden = !e;
@@ -170,7 +178,7 @@
   }
   function renderAdvice(d) {
     $("advice").replaceChildren(...d.advice.map((a) => {
-      const c = el("article", "card adv");
+      const c = el("article", "adv");
       const top = el("div", "adv-top");
       top.append(el("strong", "", a.who), el("small", "", a.org), mark(a.fake));
       const go = el("a", "more", a.link[1]);
@@ -193,8 +201,8 @@
     picked = id;
     render(data, Math.floor(Date.now() / 1000));
     [...$(from).children].find((b) => b.dataset.id === id)?.focus({ preventScroll: true });
-    const box = $("detail").getBoundingClientRect();
-    if (box.top < 0 || box.top > window.innerHeight * 0.6) $("detail").scrollIntoView({ behavior: "smooth", block: "start" });
+    $("d-title").closest(".card").querySelector(".scroll").scrollTop = 0;
+    showPane($("detail"));
   }
   function itemOf(d, id) { return d.items.find((x) => `price:${x.label}` === id) || null; }
   function render(d, now) {

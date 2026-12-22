@@ -29,11 +29,13 @@
 </header>
 
 <main>
+  <div class="intro scroll" data-pane="요약">
   <p class="guide"><strong>다음 거래일에는 얼마일까?</strong> <span>방식 세 가지가 매일 값을 맞히고, 다음 날 실제 값으로 채점합니다. 지금 앞세우는 방식을 <b>챔피언</b>이라 부르고, 더 잘 맞히는 방식이 나오면 바꿉니다.</span> <a class="next" href="orders.html">다음: 그래서 얼마나 살까</a></p>
   <section class="kpis" id="kpis" aria-label="요약"></section>
+  </div>
 
-  <section class="pgrid">
-    <article class="card tall" id="card-table">
+  <section class="view two" data-view="다음 거래일 예측">
+    <article class="card" id="card-table" data-pane="예측표">
       <header>
         <h2>다음 거래일 예측 <small class="h-sub" id="t-sub"></small></h2>
         <p class="hint">기준일(끝난 가장 최근 거래일) 값으로 그 품목의 다음 거래일 값을 맞힙니다. 앞세우는 값은 챔피언 모델의 예측입니다. 줄을 누르면 옆에 지난 성적이 보입니다.</p>
@@ -45,7 +47,7 @@
       <div class="body scroll"><table class="tbl price" id="tbl-next"></table></div>
     </article>
 
-    <article class="card tall" id="card-detail" aria-live="polite">
+    <article class="card" id="card-detail" data-pane="품목 세부" aria-live="polite">
       <header>
         <div class="d-head"><h2 id="d-title">품목</h2><span id="d-dir"></span></div>
         <p class="hint" id="d-sub"></p>
@@ -58,7 +60,7 @@
         <h3 class="sub">예측 대 실제 <small id="d-track-unit"></small></h3>
         <div class="legend" id="legend-track"></div>
         <div class="chart tall-chart" id="chart-track" aria-label="그때 챔피언이 낸 예측과 실제 값"></div>
-        <details class="as-table"><summary>표로 보기</summary><div class="scroll short"><table class="tbl" id="tbl-track"></table></div></details>
+        <details class="as-table"><summary>표로 보기</summary><div><table class="tbl" id="tbl-track"></table></div></details>
 
         <h3 class="sub">세 모델의 이번 예측</h3>
         <table class="tbl" id="tbl-models-item"></table>
@@ -68,32 +70,34 @@
     </article>
   </section>
 
-  <section class="grid fgrid">
-    <article class="card wide" id="card-score">
+  <section class="view wide-l" data-view="모델 성적과 경보">
+    <article class="card" id="card-score" data-pane="모델 성적">
       <header>
         <h2>모델 성적 <small class="h-sub" id="s-sub"></small></h2>
         <p class="hint">오차 = |예측 ÷ 실제 − 1|의 평균. 기준선 대비는 같은 품목·같은 날끼리 '어제 값 그대로'보다 오차를 얼마나 줄였는지입니다.</p>
       </header>
-      <div class="body stack">
-        <div class="scroll x"><table class="tbl" id="tbl-score"></table></div>
+      <div class="body stack scroll fit">
+        <div><table class="tbl" id="tbl-score"></table></div>
         <h3 class="sub">채점일별 오차</h3>
         <div class="chart-col">
           <div class="legend" id="legend-daily"></div>
           <div class="chart" id="chart-daily" aria-label="채점일별 모델 오차"></div>
-          <details class="as-table"><summary>표로 보기</summary><div class="scroll short"><table class="tbl" id="tbl-daily"></table></div></details>
+          <details class="as-table"><summary>표로 보기</summary><div><table class="tbl" id="tbl-daily"></table></div></details>
         </div>
       </div>
     </article>
 
-    <article class="card" id="card-alarms">
+    <article class="card" id="card-alarms" data-pane="경보">
       <header>
         <h2>경보</h2>
         <p class="hint">자료나 성적이 평소와 달라지면 켜지고, 돌아오면 풀립니다(지난 14일).</p>
       </header>
       <div class="body scroll"><ul class="feed" id="list-alarms"></ul></div>
     </article>
+  </section>
 
-    <article class="card wide" id="card-retrain">
+  <section class="view even" data-view="재학습과 교체 기록">
+    <article class="card" id="card-retrain" data-pane="재학습">
       <header>
         <h2>재학습 기록 <small class="h-sub">학습 모델</small></h2>
         <p class="hint" id="r-hint"></p>
@@ -101,7 +105,7 @@
       <div class="body scroll"><table class="tbl" id="tbl-retrain"></table></div>
     </article>
 
-    <article class="card" id="card-events">
+    <article class="card" id="card-events" data-pane="교체 기록">
       <header>
         <h2>교체·관문 기록</h2>
         <p class="hint">챔피언 교체, 관문 탈락, 건너뛴 기준일.</p>
@@ -112,9 +116,11 @@
 </main>
 
 <footer class="foot">
+  <details><summary>자료 출처와 계산 방법</summary><div class="foot-text">
   자료: 공공데이터포털 · 한국농수산식품유통공사 전국 공영도매시장 실시간 경매정보·정산정보 (이용허락 제한 없음).
   예측은 지난 시세만 보고 내는 참고 값입니다. 관심 품목 목록과 '가상 식당'은 설명을 위해 만든 가상 설정입니다.
   <span id="foot-method"></span>
+  </div></details>
 </footer>
 <div class="tip" id="tip" role="tooltip" hidden></div>
 </body>

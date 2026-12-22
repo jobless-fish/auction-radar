@@ -29,13 +29,15 @@
 </header>
 
 <main>
+  <div class="intro scroll" data-pane="요약">
   <p class="guide"><strong>숫자가 많은데, 한마디로 무슨 일인가?</strong> <span>Claude가 앞 화면들의 숫자만 보고 오늘 상황을 글로 풀고, 근거 숫자와 맞지 않는 문장은 코드가 걸러 냅니다.</span> <a class="next" href="ops.html">다음: 이 숫자가 모이는 과정</a></p>
   <p class="sim-banner" id="sim-banner" hidden><strong>가상 응답</strong> 이 해설은 가짜 Claude 서버가 만든 것입니다. 실제 Claude의 답이 아니며, 화면과 검증이 어떻게 움직이는지 보이기 위한 것입니다.</p>
   <p class="fiction"><span class="fx">AI 해설</span> Claude가 오른쪽 <strong>근거 숫자</strong>(F1, F2 …)만 보고 쓴 해설입니다. 코드가 근거 번호와 숫자를 다시 맞춰 보고 <strong>통과한 문장만</strong> 보입니다. 발주 초안은 사람이 승인 화면에서 넣고 승인해야만 주문이 됩니다. 경매가는 실제 자료이고, 식당 체인(메뉴·판매·재고·발주)은 가상입니다.</p>
   <section class="kpis" id="kpis" aria-label="요약"></section>
+  </div>
 
-  <section class="pgrid">
-    <article class="card tall" id="card-main">
+  <section class="view two" data-view="오늘의 해설">
+    <article class="card" id="card-main" data-pane="오늘의 해설">
       <header>
         <h2>오늘의 해설 <small class="h-sub" id="x-sub"></small></h2>
         <p class="hint">문장 끝 번호를 누르면 오른쪽 표에서 그 근거를 짚어 줍니다. <b>사실</b>은 숫자가 바로 보여 주는 것, <b>추정</b>은 가능한 이유입니다.</p>
@@ -55,7 +57,7 @@
       </div>
     </article>
 
-    <article class="card tall" id="card-facts">
+    <article class="card" id="card-facts" data-pane="근거 숫자">
       <header>
         <h2>근거 숫자 <small class="h-sub" id="f-sub"></small></h2>
         <p class="hint">Claude에 보낸 것은 이 표가 전부입니다. 사람이 쓴 메모와 인증키는 보내지 않습니다.</p>
@@ -64,8 +66,8 @@
     </article>
   </section>
 
-  <section class="grid fgrid">
-    <article class="card wide" id="card-hist">
+  <section class="view wide-l" data-view="지난 해설과 방식">
+    <article class="card" id="card-hist" data-pane="지난 해설">
       <header>
         <h2>지난 해설 <small class="h-sub">최근 30번</small></h2>
         <p class="hint" id="h-hint">보낸 것마다 한 줄. 거절·형식 오류·보내기 실패도 남깁니다. 비용은 토큰 수에 공개 단가를 곱한 추정입니다.</p>
@@ -73,7 +75,7 @@
       <div class="body scroll"><table class="tbl" id="tbl-hist"></table></div>
     </article>
 
-    <article class="card" id="card-rules">
+    <article class="card" id="card-rules" data-pane="방식">
       <header>
         <h2>돌아가는 방식</h2>
         <p class="hint">언제 보내고, 무엇을 지키는지.</p>
@@ -84,9 +86,11 @@
 </main>
 
 <footer class="foot">
+  <details><summary>자료 출처와 계산 방법</summary><div class="foot-text">
   자료: 공공데이터포털 · 한국농수산식품유통공사 전국 공영도매시장 실시간 경매정보·정산정보 (이용허락 제한 없음).
   해설: Anthropic Claude(공식 SDK). 해설은 참고용이며 주문은 사람의 승인으로만 일어납니다. 식당 체인은 가상 설정입니다.
   <span id="foot-method"></span>
+  </div></details>
 </footer>
 <div class="tip" id="tip" role="tooltip" hidden></div>
 </body>

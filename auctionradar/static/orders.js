@@ -554,9 +554,11 @@
       try { renderStatus(state.data, A.nowS()); renderKpis(state.data, A.nowS()); } catch (e) { console.error(e); }
     }
   }, 10000);
+  const redraw = () => { if (state.data) renderMenu(state.data, (state.data.costs.menus || []).find((m) => m.id === state.menu)); };
+  window.addEventListener("ar:layout", redraw);
   let rz = 0;
   window.addEventListener("resize", () => {
     clearTimeout(rz);
-    rz = setTimeout(() => { if (state.data) renderMenu(state.data, (state.data.costs.menus || []).find((m) => m.id === state.menu)); }, 150);
+    rz = setTimeout(redraw, 150);
   });
 })();
