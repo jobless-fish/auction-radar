@@ -22,11 +22,11 @@ import math
 import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from functools import lru_cache
 from statistics import median
 
-from .timeutil import kst_day, shift_day
+from .timeutil import KST, kst_day, shift_day
 
 # 관심 품목: 가상 식당 체인의 핵심 식자재(목록은 가상). (보일 이름, 품목(중분류) 이름들, 품종(소분류)에 들어 있어야 할 말들)
 # 품종 조건이 없으면 그 품목 전체.
@@ -56,6 +56,8 @@ MIN_USUAL_DAYS = 3  # 이보다 적으면 평소를 내지 않는다
 MIN_TODAY_TRADES = 5  # 오늘 낙찰이 이보다 적으면 "데이터 부족"
 MOVE = 0.05  # ±5% 넘으면 상승·하락
 SPIKE = 0.20  # ±20% 넘고
+VOL_MOVE = 0.20  # 물량은 날마다 크게 흔들려 ±20%를 넘어야 많음·적음으로 본다
+DAY_DONE_HOUR = 12  # 거래일 물량은 그날 이 시각이 지나야 다 모였다고 본다
 SPIKE_Z = 2.0  # 평소 흔들림(σ)의 2배를 넘으면 급등·급락 (σ를 모르면 %만 본다)
 MIN_SIGMA_DIFFS = 5  # σ를 낼 최소 날짜 간 변화 수
 OUTLIER = 5.0
@@ -374,6 +376,21 @@ def _r(v: float | None, nd: int = 1) -> float | None:
     return None if v is None else round(v, nd)
 
 
+def volume(h: History, per_day: dict, day: str, base: float, done: bool) -> dict:
+    """그날 물량과 평소 물량(같은 요일 무리의 직전 7거래일 중앙값).
+    낙찰 원본과 정산은 세는 범위가 다를 수 있어, 낙찰 원본이 다 모인 날끼리만 견준다."""
+    days = [d for d in sorted(per_day) if d < day and "rt" in per_day[d] and h.full(d, "rt") and day_kind(d) == day_kind(day)]
+    vals = [per_day[d]["rt"][1] for d in days[-USUAL_DAYS:]]
+    out: dict = {"now": round(base, 1), "usual": None, "days": len(vals), "change": None, "level": None, "done": done}
+    if len(vals) >= MIN_USUAL_DAYS:
+        out["usual"] = round(median(vals), 1)
+        if done and out["usual"]:
+            c = base / out["usual"] - 1
+            out["change"] = round(c, 4)
+            out["level"] = "more" if c >= VOL_MOVE else "less" if c <= -VOL_MOVE else "flat"
+    return out
+
+
 def snapshot(conn: sqlite3.Connection, now: int) -> dict:
     today = kst_day(now)
     counts = [(r[0], r[1]) for r in conn.execute(
@@ -391,6 +408,15 @@ def snapshot(conn: sqlite3.Connection, now: int) -> dict:
     h = load_history(conn, shift_day(anchor, -SNAPSHOT_DAYS), anchor)
     hist, labels, lclsf = h.cells, h.labels, h.groups
     days = [d for d in h.days if h.usable(d)][-SERIES_DAYS:]
+    done = bool(cur) and (cur < today or datetime.fromtimestamp(now, KST).hour >= DAY_DONE_HOUR)
+    rows: dict[str, int] = defaultdict(int)
+    for per_basis in hist.values():
+        for per_day in per_basis.values():
+            for d, c in per_day.items():
+                if cur and "rt" in c and h.full(d, "rt") and day_kind(d) == day_kind(cur):
+                    rows[d] += c["rt"][2]
+    if rows and len(live) < FULL_SHARE * median(rows.values()):
+        done = False  # 수집이 끊겨 덜 모인 날의 물량을 '적음'으로 읽지 않는다
     usual_days = days[-USUAL_DAYS:]
 
     live_by: dict = defaultdict(lambda: defaultdict(list))
@@ -463,6 +489,7 @@ def snapshot(conn: sqlite3.Connection, now: int) -> dict:
             change = round(today_d["price"] / usual["price"] - 1, 4)
         level = classify(today_d["n"] if today_d else 0, change, sigma, today_d is not None, usual is not None)
         return {"key": key, "label": label, "watch": watch, "group": lclsf.get(key) or "", "basis": basis,
+                "volume": volume(h, per_day, cur, today_d["base"], done) if today_d else None,
                 "today": today_d, "usual": usual, "change": change, "sigma": _r(sigma, 4), "level": level,
                 "series": series, "flow": flow, "markets": markets, "check": check}
 
@@ -492,6 +519,6 @@ def snapshot(conn: sqlite3.Connection, now: int) -> dict:
         },
         "items": items,
         "method": {"usual_days": USUAL_DAYS, "min_usual_days": MIN_USUAL_DAYS, "series_days": SERIES_DAYS,
-                   "move": MOVE, "spike": SPIKE, "spike_z": SPIKE_Z, "min_trades": MIN_TODAY_TRADES,
+                   "move": MOVE, "spike": SPIKE, "spike_z": SPIKE_Z, "vol_move": VOL_MOVE, "min_trades": MIN_TODAY_TRADES,
                    "outlier": OUTLIER, "full_share": FULL_SHARE, "usable_share": USABLE_SHARE, "bucket_min": FLOW_BUCKET_S // 60},
     }

@@ -36,7 +36,7 @@
     <article class="card tall" id="card-table">
       <header>
         <h2>식자재 시세</h2>
-        <p class="hint">오늘 낙찰 평균을 평소(직전 7거래일 하루 값의 중앙값)와 견줍니다. 줄을 누르면 옆에 자세히 보입니다.</p>
+        <p class="hint">오늘 낙찰 평균을 평소(직전 7거래일 하루 값의 중앙값)와 견줍니다. 줄을 누르면 자세히 보이고, 관심 품목은 변화나 메뉴 영향 순서로 줄 세울 수 있습니다.</p>
         <div class="seg" role="tablist" aria-label="품목 묶음">
           <button type="button" role="tab" id="seg-watch" data-group="watch" aria-selected="true">관심 품목 <small>가상 식당 기준</small></button>
           <button type="button" role="tab" id="seg-other" data-group="other" aria-selected="false">많이 거래된 품목</button>
@@ -52,6 +52,12 @@
       </header>
       <div class="body scroll">
         <div class="dnums" id="d-nums"></div>
+
+        <section id="d-impact" hidden>
+          <h3 class="sub">이 값이 닿는 메뉴 <small id="d-impact-sum"></small></h3>
+          <table class="tbl" id="tbl-impact"></table>
+          <p class="note">가상 식당의 메뉴와 지난 7일 판매로 친 값입니다. 재료가 평소 값일 때와 견준 차이이고, 경매가에 유통 비용을 더해 계산합니다.</p>
+        </section>
 
         <h3 class="sub">오늘 경매가 흐름 <small id="d-flow-unit"></small></h3>
         <div class="legend" id="legend-flow"></div>

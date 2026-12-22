@@ -13,7 +13,7 @@ def item(label, change, level="up", watch=True, **kw):
 
 def prices(*items):
     return {"generated_at": 1, "day": {"date": "2026-12-22", "state": "진행 중"}, "items": list(items),
-            "method": {"move": 0.05, "usual_days": 7}}
+            "method": {"move": 0.05, "usual_days": 7, "min_usual_days": 3}}
 
 
 def menu(name, price, usual, now, drivers, missing=()):
@@ -52,7 +52,9 @@ def test_pick_skips_items_that_cannot_be_followed():
                item("무", None, "no_today", today=None), item("배추", None, "no_usual", usual=None), item("오이", 0.06))
     assert labels(p) == ["오이"]
     many = prices(*[item(x, 0.1 * k) for k, x in enumerate(("상추", "대파", "무", "배추", "오이", "깻잎", "감자"), 1)])
-    assert labels(many) == ["감자", "깻잎", "오이", "배추", "무"]
+    assert labels(many) == ["감자", "깻잎", "오이", "배추", "무", "대파", "상추"]  # 시황판에 모두 둔다
+    s = home.snapshot(p, orders(), NO_EXPLAIN)
+    assert s["absent"] == ["상추", "무", "배추"]  # 견줄 값이 없는 품목은 이름만 (메뉴에 없는 청양고추는 빼고)
 
 
 def test_menu_follows_the_item_direction():
@@ -64,6 +66,18 @@ def test_menu_follows_the_item_direction():
     assert got["상추"]["name"] == "쌈밥" and got["상추"]["missing"] == ["청양고추"] and got["상추"]["day"] == "2026-12-21"
     assert got["대파"]["name"] == "찌개"  # 쌈밥에서 더 많이 내렸지만, 쌈밥 원가율은 다른 재료 때문에 올랐다
     assert got["오이"] is None
+
+
+def test_impact_turns_price_change_into_menu_money():
+    o = orders([{**menu("쌈밥", 10000, 0.3, 0.3, []), "recipe": {"상추": 50, "오이": 10}, "sold7": 100},
+                {**menu("비빔밥", 9000, 0.3, 0.3, []), "recipe": {"상추": 100}, "sold7": 10}])
+    got = home.impact(prices(item("상추", 0.11), item("오이", 1.0, basis="개", today={"price": 300, "n": 9}, usual={"price": 100}),
+                             item("대파", 0.1), item("무", 0.5, "thin"), item("딸기", 0.9, watch=False)), o)
+    # 상추: kg에 100원 비싸짐 × 유통 1.4 → 50g이면 7원, 100그릇이면 700원
+    assert got["상추"] == {"won7": 840, "menus": [{"name": "쌈밥", "g": 50, "bowl": 7.0, "won7": 700},
+                                               {"name": "비빔밥", "g": 100, "bowl": 14.0, "won7": 140}]}
+    assert got["오이"]["won7"] == 1400  # 개당 200원 ÷ 0.2kg × 1.4 × 10g × 100그릇
+    assert set(got) == {"상추", "오이"}  # 메뉴에 안 들어가거나 판정하지 않는 품목은 없다
 
 
 def test_order_total_and_approval_counts():

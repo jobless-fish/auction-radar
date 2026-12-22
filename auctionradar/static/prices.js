@@ -2,8 +2,8 @@
 // 공통 도구는 common.js(window.AR). 데이터의 글자는 모두 textContent로만 넣는다(innerHTML 없음).
 (() => {
   "use strict";
-  const { $, hm, mdhm, n, el, table, withTip, svg, renderStatus, kpi, start,
-    won, pct, md, wd, changeEl, niceRange, frame, yAxis, noneText, legend, hover,
+  const { $, hm, n, el, table, withTip, svg, renderStatus, kpi, start,
+    won, pct, md, wd, changeEl, amount, niceRange, frame, yAxis, noneText, legend, hover,
     per, srcText, trendLegend, usualLine, trendChart } = window.AR;
 
   const LEVEL = {
@@ -12,6 +12,7 @@
   };
   const ORDER_NULL = ["thin", "no_usual", "no_today"];
   let group = "watch";
+  let sortBy = "change"; // change: 비싸진 순, impact: 가상 메뉴에 돈이 더 드는 순
   let selected = null;
   let data = null;
 
@@ -108,9 +109,20 @@
   }
 
   // ---- 그리기 -----------------------------------------------------------------
+  function impactOf(d, it) { return (it.watch && d.impact && d.impact[it.label]) || null; }
+  function won7(d, it) { const m = impactOf(d, it); return m ? m.won7 : 0; }
+  function moneyEl(v, quiet) {
+    const s = el("span", "chg");
+    const dir = v > 0 ? "up" : v < 0 ? "down" : "flat";
+    const a = el("i", quiet ? "flat" : dir, dir === "up" ? "▲" : dir === "down" ? "▼" : "–");
+    a.setAttribute("aria-hidden", "true");
+    s.append(a, document.createTextNode(`${v > 0 ? "+" : v < 0 ? "-" : ""}${won(Math.abs(v))}원`));
+    return s;
+  }
   function visible(d) {
     const items = d.items.filter((i) => (group === "watch" ? i.watch : !i.watch));
     const withChg = items.filter((i) => i.change !== null && !ORDER_NULL.includes(i.level)).sort((a, b) => b.change - a.change);
+    if (group === "watch" && sortBy === "impact") withChg.sort((a, b) => won7(d, b) - won7(d, a));
     const rest = items.filter((i) => !withChg.includes(i));
     return withChg.concat(rest);
   }
@@ -137,10 +149,24 @@
   function renderTable(d) {
     const tbl = $("tbl-prices");
     tbl.replaceChildren();
-    const heads = [["품목"], ["오늘 평균", "num"], ["평소", "num"], ["변화", "num"], ["추이", "hide-sm"], ["낙찰", "num hide-sm"], ["판정"]];
+    const watch = group === "watch";
+    const heads = [["품목"], ["오늘 평균", "num"], ["평소", "num"], watch ? ["변화", "num", "change"] : ["변화", "num"], ["추이", "hide-sm"],
+      watch ? ["메뉴 영향", "num hide-sm", "impact"] : ["낙찰", "num hide-sm"], ["판정"]];
     const thead = el("thead");
     const htr = el("tr");
-    heads.forEach(([t, cls]) => htr.append(el("th", cls || "", t)));
+    heads.forEach(([t, cls, key]) => {
+      const th = el("th", cls || "", key ? "" : t);
+      if (key) {
+        const b = el("button", "sort", t);
+        b.type = "button";
+        b.dataset.sort = key;
+        if (key === "impact") withTip(b, "오늘 값이 평소와 다른 만큼, 가상 식당이 지난 7일 판 그릇 수로 치면 더 들거나 덜 드는 돈");
+        if (sortBy === key) th.setAttribute("aria-sort", "descending");
+        b.addEventListener("click", () => { sortBy = key; renderTable(d); $("tbl-prices").querySelector(`[data-sort="${key}"]`)?.focus(); });
+        th.append(b);
+      }
+      htr.append(th);
+    });
     thead.append(htr);
     const tbody = el("tbody");
     const items = visible(d);
@@ -164,7 +190,7 @@
         td(it.usual ? won(it.usual.price) : "-", "num muted"),
         td(changeEl(it.change, d.method.move), "num"),
         td(spark(it), "hide-sm"),
-        td(it.today ? n(it.today.n) : "-", "num hide-sm"),
+        td(watch ? (impactOf(d, it) ? moneyEl(impactOf(d, it).won7, it.level === "flat") : "-") : it.today ? n(it.today.n) : "-", "num hide-sm"),
         td(badge(it, d.method)),
       );
       const pick = () => {
@@ -189,23 +215,39 @@
     return b;
   }
 
+  function volumeSub(v, basis, m) {
+    if (!v) return "";
+    if (!v.done) return "아직 덜 모여 견주지 않음";
+    if (v.usual === null) return `평소 물량을 잴 기록이 ${v.days}일(${m.min_usual_days}일부터 견줌)`;
+    return `평소 ${amount(v.usual, basis)}보다 ${pct(v.change)}`;
+  }
+  function renderImpact(d, it) {
+    const m = impactOf(d, it);
+    $("d-impact").hidden = !m;
+    if (!m) return;
+    $("d-impact-sum").replaceChildren("지난 7일 판매로 치면 ", moneyEl(m.won7, it.level === "flat"));
+    table($("tbl-impact"), ["메뉴", { t: "한 그릇에 쓰는 양", num: 1 }, { t: "한 그릇 차이", num: 1 }, { t: "7일 합계", num: 1 }],
+      m.menus.map((r) => [r.name, `${n(r.g)}g`, moneyEl(Math.round(r.bowl), it.level === "flat"), moneyEl(r.won7, it.level === "flat")]), "");
+  }
+
   function renderDetail(d) {
     const it = d.items.find((i) => i.key === selected);
     if (!it) return;
     const day = d.day;
+    const t = it.today;
     $("d-title").textContent = it.label;
     $("d-level").replaceChildren(badge(it, d.method));
-    $("d-sub").textContent = `${it.group ? `${it.group} · ` : ""}${per(it.basis)} · ${day.date ? `거래일 ${md(day.date)} (${day.state})` : "거래일 없음"} · 오늘 값은 낙찰 원본으로 계산한 잠정 값`;
+    $("d-sub").textContent = `${it.group ? `${it.group} · ` : ""}${per(it.basis)} · ${day.date ? `거래일 ${md(day.date)} (${day.state})` : "거래일 없음"} ${t && t.first_at ? ` · 낙찰 ${hm(t.first_at)}~${hm(t.last_at)}` : ""} · 오늘 값은 낙찰 원본으로 계산한 잠정 값`;
     $("d-flow-unit").textContent = `${per(it.basis)} · ${d.method.bucket_min}분 단위`;
     $("d-trend-unit").textContent = `${per(it.basis)} · 지난 날은 정산정보 우선`;
-    const t = it.today;
     $("d-nums").replaceChildren(
       stat("오늘 평균", t ? `${won(t.price)}${per(it.basis)}` : "-", t ? `물량 가중 · ${n(t.n)}건` : "고른 거래일에 낙찰 없음"),
       stat("평소", it.usual ? `${won(it.usual.price)}${per(it.basis)}` : "-",
         it.usual ? `${md(it.usual.from)}~${md(it.usual.to)} 중 ${it.usual.days}일의 중앙값` : `값이 있는 날이 ${d.method.min_usual_days}일 미만`),
       stat("평소 대비", changeEl(it.change, d.method.move), it.sigma ? `평소 흔들림 하루 ±${(it.sigma * 100).toFixed(1)}%` : "흔들림을 잴 기록이 아직 적음"),
-      stat("오늘 낙찰 시각", t && t.first_at ? `${hm(t.first_at)}~${hm(t.last_at)}` : "-", t && t.last_at ? `마지막 ${mdhm(t.last_at)}` : ""),
+      stat("오늘 물량", it.volume ? amount(it.volume.now, it.basis) : "-", volumeSub(it.volume, it.basis, d.method)),
     );
+    renderImpact(d, it);
     legend($("legend-flow"), [["line", `${d.method.bucket_min}분 평균`], ["band", "가운데 50% 범위"], ["usual", "평소"]]);
     flowChart($("chart-flow"), it, d.method.bucket_min);
     table($("tbl-flow"), ["시각", { t: "평균", num: 1 }, { t: "가운데 50%", num: 1 }, { t: "낙찰", num: 1 }],

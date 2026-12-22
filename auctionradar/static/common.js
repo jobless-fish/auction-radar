@@ -167,6 +167,17 @@
   const wd = (d) => WD[new Date(`${d}T12:00:00Z`).getUTCDay()]; // 정오(UTC)는 어느 시간대로 봐도 같은 날이다
 
   // move(보합 범위)를 주면 그 안쪽의 작은 변화는 화살표를 회색으로 둔다
+  // 물량: 평소와 견줄 기록이 있으면 많음·적음, 없으면 오늘 양만. 빨강·파랑은 값에만 쓰므로 색 없이 화살표로 보인다
+  function amount(v, basis) {
+    if (basis !== "kg") return `${n(Math.round(v))}${basis}`;
+    return v >= 10000 ? `${n(Math.round(v / 1000))}톤` : v >= 1000 ? `${(v / 1000).toFixed(1)}톤` : `${n(Math.round(v))}kg`;
+  }
+  function volumeText(v, basis) {
+    if (!v) return "";
+    if (!v.done) return "물량 집계 중";
+    if (v.level === null) return `물량 ${amount(v.now, basis)}`;
+    return v.level === "more" ? `물량 ▲ 많음 ${pct(v.change)}` : v.level === "less" ? `물량 ▼ 적음 ${pct(v.change)}` : "물량 – 평소만큼";
+  }
   function changeEl(c, move) {
     const s = el("span", "chg");
     if (c === null || c === undefined) { s.textContent = "-"; return s; }
@@ -360,7 +371,7 @@
   window.AR = Object.freeze({
     $, SVG, cadence, hm, mdhm, n, nowS, ago, until, sec, el, tag, table,
     showTip, moveTip, hideTip, withTip, svg, topRounded, niceMax, bars, renderStatus, kpi, start,
-    won, pct, md, wd, changeEl, niceRange, frame, yAxis, noneText, legend, hover,
+    won, pct, md, wd, changeEl, amount, volumeText, niceRange, frame, yAxis, noneText, legend, hover,
     per, SRC, srcText, trendLegend, usualLine, trendChart,
   });
 })();

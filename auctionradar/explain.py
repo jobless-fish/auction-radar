@@ -165,9 +165,9 @@ class Facts:
 
 
 def _volume(h: prices.History, key: str, basis: str, before: str, n: int = prices.USUAL_DAYS) -> tuple[float, int] | None:
-    """앞선 n거래일의 낙찰 물량(기준 단위) 중앙값. 낙찰 원본(rt)이 있는 날만 센다."""
+    """앞선 n거래일의 낙찰 물량(기준 단위) 중앙값. 낙찰 원본(rt)이 다 모인 날만 센다."""
     per = h.cells.get(key, {}).get(basis, {})
-    days = sorted(d for d in per if d < before and "rt" in per[d])[-n:]
+    days = sorted(d for d in per if d < before and "rt" in per[d] and h.full(d, "rt"))[-n:]
     vals = [per[d]["rt"][1] for d in days]
     if len(vals) < prices.MIN_USUAL_DAYS:
         return None

@@ -92,6 +92,7 @@ def export_site(conn: sqlite3.Connection, out: Path, now: int, s: Settings, *, c
     ex = explain.snapshot(conn, now)  # 키는 읽지 않는다: 상태는 해설 서비스가 DB에 남긴 것을 쓴다
     ex["cadence_s"] = cadence_s
     ex["health"] = data["health"]
+    pr["impact"] = home.impact(pr, od)
     hm = home.snapshot(pr, od, ex)
     hm["cadence_s"] = cadence_s
     hm["health"] = data["health"]

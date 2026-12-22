@@ -2,19 +2,20 @@
 
 처음 온 사람이 품목 하나를 따라 경매 → 시세 → 원가 → 발주 → 승인을 볼 수 있게,
 이미 만든 네 화면의 데이터(시세·발주·해설)에서 필요한 값만 옮겨 담는다. 여기서 새로 계산하는 숫자는
-매장별 제안의 합계뿐이다(같은 값이 화면마다 다르게 보이지 않게).
+매장별 제안의 합계와, 시세 화면에 얹는 메뉴 영향(impact)뿐이다(같은 값이 화면마다 다르게 보이지 않게).
 
 품목 고르기: 가상 식당 메뉴에 들어가고 오늘 시세와 평소가 다 있는 품목 중에서
 - 평소보다 오른 품목(±5% 넘음)이 있으면 가장 많이 오른 것이 맨 앞
 - 없으면 가장 많이 움직인 것이 맨 앞
-뒤에는 많이 움직인 순서로 최대 5개까지 둔다(화면에서 바꿔 볼 수 있다).
+뒤에는 많이 움직인 순서로 모두 둔다. 화면은 이것을 비싼 것부터 한 줄 시황판으로 놓는다. 견줄 값이 없는 품목은 absent에 이름만 둔다.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-MAX_ITEMS = 5
+from .chain import kg_factor
+
 MAX_POINTS = 3
 SKIP_LEVELS = ("thin", "no_usual", "no_today")  # 판정하지 않는 품목은 앞세우지 않는다
 
@@ -30,7 +31,25 @@ def _pick(prices: dict, used: set[str]) -> list[dict]:
         lead = max(risen, key=lambda i: i["change"])
         items.remove(lead)
         items.insert(0, lead)
-    return items[:MAX_ITEMS]
+    return items
+
+
+def impact(prices: dict, orders: dict) -> dict[str, dict]:
+    """오늘 값이 평소와 다른 만큼 가상 메뉴에 드는 돈: 품목 → 지난 7일 판매로 친 합계와 메뉴별 몫(큰 순)."""
+    out: dict[str, dict] = {}
+    markup = orders["chain"]["markup"]
+    for i in prices["items"]:
+        f = kg_factor(i["label"], i["basis"]) if i["watch"] else None
+        if not f or not i["today"] or not i["usual"] or i["level"] in SKIP_LEVELS:
+            continue
+        per_kg = (i["today"]["price"] - i["usual"]["price"]) / f * markup
+        rows = [{"name": m["name"], "g": m["recipe"][i["label"]], "bowl": round(per_kg * m["recipe"][i["label"]] / 1000, 1),
+                 "won7": round(per_kg * m["recipe"][i["label"]] / 1000 * (m.get("sold7") or 0))}
+                for m in orders["costs"].get("menus", []) if i["label"] in m["recipe"]]
+        if rows:
+            rows.sort(key=lambda r: -abs(r["won7"]))
+            out[i["label"]] = {"won7": sum(r["won7"] for r in rows), "menus": rows}
+    return out
 
 
 def _menu(orders: dict, label: str) -> dict | None:
@@ -91,17 +110,21 @@ def _explain(explain: dict) -> dict | None:
 def snapshot(prices: dict, orders: dict, explain: dict) -> dict[str, Any]:
     used = {i for m in orders["chain"]["menus"] for i in m["recipe"]}
     items = []
-    for i in _pick(prices, used):
+    picked = _pick(prices, used)
+    names = {i["label"] for i in picked}
+    for i in picked:
         top = i["markets"][0] if i["markets"] else None
         items.append({
             "label": i["label"], "basis": i["basis"], "level": i["level"], "change": i["change"],
-            "today": i["today"], "usual": i["usual"], "series": i["series"],
+            "today": i["today"], "usual": i["usual"], "series": i["series"], "volume": i.get("volume"),
             "market": {"name": top["name"], "share": top["share"]} if top else None,
             "menu": _menu(orders, i["label"]), "order": _order(orders, i["label"]),
         })
     return {
         "generated_at": prices["generated_at"], "today": orders["today"], "fictional": True,
         "day": prices["day"], "move": prices["method"]["move"], "usual_days": prices["method"]["usual_days"],
+        "min_usual_days": prices["method"]["min_usual_days"],
         "rules": {k: orders["rules"][k] for k in ("propose_hour", "deadline_hour")}, "markup": orders["chain"]["markup"],
-        "items": items, "approval": _approval(orders), "explain": _explain(explain),
+        "items": items, "absent": [i["label"] for i in prices["items"] if i["watch"] and i["label"] in used and i["label"] not in names],
+        "approval": _approval(orders), "explain": _explain(explain),
     }

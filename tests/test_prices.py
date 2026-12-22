@@ -233,3 +233,18 @@ def test_snapshot_marks_partial_days_and_checks_only_full_ones(conn):
     by = {x["d"]: x for x in cab["series"]}
     assert by["2026-12-14"]["cov"] == 0.5 and "cov" not in by["2026-12-11"] and "cov" not in by["2026-12-12"]
     assert cab["check"] is None  # 6%만 모인 낙찰 원본과는 견주지 않는다
+
+
+def test_volume_compares_only_full_auction_days():
+    h = prices.History()
+    days = ("2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17", "2026-12-19")  # 월·화·수·목, 토
+    per = {d: {"rt": [1.0, b, 9]} for d, b in zip(days, (100.0, 200.0, 300.0, 5.0, 9999.0))}
+    per["2026-12-18"] = {"settle": [1.0, 7777.0, 9]}  # 정산만 있는 날은 세는 범위가 달라 쓰지 않는다
+    h.cover = {(d, "rt"): 1.0 for d in days} | {("2026-12-17", "rt"): 0.07}
+    v = prices.volume(h, per, "2026-12-21", 130.0, True)
+    assert (v["usual"], v["days"], v["change"], v["level"]) == (200.0, 3, -0.35, "less")
+    assert prices.volume(h, per, "2026-12-21", 210.0, True)["level"] == "flat"
+    busy = prices.volume(h, per, "2026-12-21", 130.0, False)
+    assert busy["level"] is None and busy["change"] is None  # 모으는 중에는 적다고 하지 않는다
+    few = prices.volume(h, {d: per[d] for d in days[:2]}, "2026-12-21", 130.0, True)
+    assert few["usual"] is None and few["days"] == 2 and few["level"] is None

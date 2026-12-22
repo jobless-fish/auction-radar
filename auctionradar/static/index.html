@@ -38,10 +38,13 @@
 
   <section class="follow" aria-labelledby="follow-title">
     <div class="follow-head">
-      <h2 id="follow-title">오늘 따라갈 품목</h2>
-      <div class="seg" id="pick" role="group" aria-label="따라갈 품목"></div>
+      <h2 id="follow-title">오늘의 시황판</h2>
+      <span class="board-key">평소보다 비싸진 순서 · 품목을 누르면 아래에서 발주까지 따라갑니다</span>
       <span class="follow-day" id="day"></span>
     </div>
+    <div class="board" id="pick" role="group" aria-label="따라갈 품목"></div>
+    <p class="board-note" id="board-note"></p>
+    <h3 class="follow-item" id="follow-item"></h3>
     <ol class="steps" aria-live="polite">
       <li class="step" id="s-auction">
         <div class="st-top"><span class="no" aria-hidden="true">1</span><h3>경매</h3><span class="mark real">실제</span></div>
