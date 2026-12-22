@@ -1,4 +1,4 @@
-"""첫 화면('한눈에 보기')에 쓸 값 고르기.
+"""첫 화면('한눈에 보기')에 쓸 값 고르기. 문제 고르기와 사용자별 제안은 advice.py.
 
 처음 온 사람이 품목 하나를 따라 경매 → 시세 → 원가 → 발주 → 승인을 볼 수 있게,
 이미 만든 네 화면의 데이터(시세·발주·해설)에서 필요한 값만 옮겨 담는다. 여기서 새로 계산하는 숫자는
@@ -14,9 +14,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from . import advice
 from .chain import kg_factor
 
-MAX_POINTS = 3
 SKIP_LEVELS = ("thin", "no_usual", "no_today")  # 판정하지 않는 품목은 앞세우지 않는다
 
 
@@ -103,15 +103,15 @@ def _explain(explain: dict) -> dict | None:
     if not c or not c["checked"].get("headline"):
         return None
     k = c["checked"]
-    return {"at": c["at"], "sim": c["sim"], "headline": k["headline"], "passed": c["passed"], "total": c["total"],
-            "points": [{"kind": p["kind"], "text": p["text"]} for p in k["points"][:MAX_POINTS]]}
+    return {"at": c["at"], "sim": c["sim"], "headline": k["headline"], "passed": c["passed"], "total": c["total"]}
 
 
-def snapshot(prices: dict, orders: dict, explain: dict) -> dict[str, Any]:
+def snapshot(prices: dict, orders: dict, explain: dict, forecast: dict, health: dict) -> dict[str, Any]:
     used = {i for m in orders["chain"]["menus"] for i in m["recipe"]}
     items = []
     picked = _pick(prices, used)
     names = {i["label"] for i in picked}
+    money = impact(prices, orders)
     for i in picked:
         top = i["markets"][0] if i["markets"] else None
         items.append({
@@ -126,5 +126,7 @@ def snapshot(prices: dict, orders: dict, explain: dict) -> dict[str, Any]:
         "min_usual_days": prices["method"]["min_usual_days"],
         "rules": {k: orders["rules"][k] for k in ("propose_hour", "deadline_hour")}, "markup": orders["chain"]["markup"],
         "items": items, "absent": [i["label"] for i in prices["items"] if i["watch"] and i["label"] in used and i["label"] not in names],
-        "approval": _approval(orders), "explain": _explain(explain),
+        "approval": _approval(orders), "glance": advice.glance(picked, orders, forecast, health),
+        "issues": advice.issues(picked, money, orders, forecast, health), "advice": advice.advice(picked, money, orders, forecast),
+        "explain": _explain(explain),
     }

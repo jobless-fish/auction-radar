@@ -31,83 +31,81 @@
 <main class="home">
   <section class="hero">
     <h1>도매시장 경매가가 오르면, 식당은 내일 얼마나 사야 할까?</h1>
-    <p>전국 공영도매시장의 경매 자료를 계속 모아 평소 값과 견주고, 메뉴 원가와 내일 발주까지 이어 주는 서비스입니다.
-      아래에서 품목 하나가 거쳐 가는 과정을 따라가 보세요.</p>
+    <p>전국 공영도매시장의 경매 자료를 모아 오늘 상황을 한눈에 보이고, 문제를 골라내고, 사람마다 할 일을 제안합니다.</p>
     <p class="mark-key"><span class="mark real">실제</span> 경매 자료로 계산한 값 <span class="mark fake">가상</span> 설명하려고 지어낸 식당의 메뉴·판매·재고</p>
   </section>
 
-  <section class="follow" aria-labelledby="follow-title">
-    <div class="follow-head">
-      <h2 id="follow-title">오늘의 시황판</h2>
-      <span class="board-key">평소보다 비싸진 순서 · 품목을 누르면 아래에서 발주까지 따라갑니다</span>
-      <span class="follow-day" id="day"></span>
+  <section class="sect" aria-labelledby="h-glance">
+    <div class="sect-head"><h2 id="h-glance">1. 한눈에 보기</h2><span class="sect-sub" id="day"></span></div>
+    <div class="kpis" id="glance" aria-label="요약"></div>
+    <div class="follow">
+      <div class="follow-head"><h3>오늘의 시황판</h3><span class="board-key">평소보다 비싸진 순서 · 품목을 누르면 아래에 세부가 나옵니다</span></div>
+      <div class="board" id="pick" role="group" aria-label="세부를 볼 품목"></div>
+      <p class="board-note" id="board-note"></p>
+      <p class="ai-line" id="e-line" hidden><strong>Claude 한 줄 요약</strong> <span id="e-head"></span> <small id="e-sub"></small> <a class="more" href="explain.html">근거 숫자와 함께 보기</a></p>
     </div>
-    <div class="board" id="pick" role="group" aria-label="따라갈 품목"></div>
-    <p class="board-note" id="board-note"></p>
-    <h3 class="follow-item" id="follow-item"></h3>
-    <ol class="steps" aria-live="polite">
-      <li class="step" id="s-auction">
-        <div class="st-top"><span class="no" aria-hidden="true">1</span><h3>경매</h3><span class="mark real">실제</span></div>
-        <p class="q">오늘 얼마에 팔렸나?</p>
-        <div class="big">-</div>
-        <p class="say">도매시장에서 낙찰될 때마다 값이 기록됩니다.</p>
-        <a class="more" href="ops.html">자료 모으는 과정</a>
-      </li>
-      <li class="step" id="s-price">
-        <div class="st-top"><span class="no" aria-hidden="true">2</span><h3>시세</h3><span class="mark real">실제</span></div>
-        <p class="q">평소보다 비싼가?</p>
-        <div class="big">-</div>
-        <p class="say">지난 7거래일의 보통 값과 견줍니다.</p>
-        <a class="more" href="prices.html">품목별 시세 보기</a>
-      </li>
-      <li class="step" id="s-cost">
-        <div class="st-top"><span class="no" aria-hidden="true">3</span><h3>원가</h3><span class="mark fake">가상 메뉴</span></div>
-        <p class="q">어느 메뉴가 영향을 받나?</p>
-        <div class="big">-</div>
-        <p class="say">이 재료를 쓰는 메뉴의 원가를 다시 계산합니다.</p>
-        <a class="more" href="orders.html">메뉴 원가 보기</a>
-      </li>
-      <li class="step" id="s-order">
-        <div class="st-top"><span class="no" aria-hidden="true">4</span><h3>발주 제안</h3><span class="mark fake">가상 매장</span></div>
-        <p class="q">내일 쓸 만큼 얼마나 살까?</p>
-        <div class="big">-</div>
-        <p class="say">예상 판매와 남은 재고로 매장마다 살 양을 제안합니다.</p>
-        <a class="more" href="orders.html">매장별 제안 보기</a>
-      </li>
-      <li class="step" id="s-approve">
-        <div class="st-top"><span class="no" aria-hidden="true">5</span><h3>승인</h3><span class="mark fake">가상 매장</span></div>
-        <p class="q">누가 결정하나?</p>
-        <div class="big">-</div>
-        <p class="say">시스템은 제안만 하고, 결정은 사람이 합니다.</p>
-        <a class="more" href="orders.html">승인 기록 보기</a>
-      </li>
-    </ol>
   </section>
 
-  <section class="hgrid">
-    <article class="card" id="card-trend">
-      <header>
-        <h2 id="t-title">최근 거래일 하루 평균</h2>
-        <p class="hint" id="t-sub"></p>
-      </header>
-      <div class="body">
-        <div class="legend" id="legend-trend"></div>
-        <div class="chart mid" id="chart-trend"></div>
-        <details class="as-table"><summary>표로 보기</summary><div class="scroll short"><table class="tbl" id="tbl-trend"></table></div></details>
-      </div>
-    </article>
-    <article class="card" id="card-explain">
-      <header>
-        <h2>Claude가 풀어 쓴 오늘 상황 <small class="h-sub" id="e-sub"></small></h2>
-        <p class="hint">AI가 위 숫자들을 읽고 쓴 글입니다. 코드가 근거 숫자와 다시 맞춰 보고 통과한 문장만 싣습니다.</p>
-      </header>
-      <div class="body">
-        <p class="sim-banner" id="e-sim" hidden><strong>가상 응답</strong> 가짜 Claude 서버가 만든 글입니다. 실제 Claude의 답이 아닙니다.</p>
-        <p class="e-head" id="e-head"></p>
-        <ul class="e-points" id="e-points"></ul>
-        <a class="more" href="explain.html">근거 숫자와 함께 보기</a>
-      </div>
-    </article>
+  <section class="sect" aria-labelledby="h-issue">
+    <div class="sect-head"><h2 id="h-issue">2. 지금 볼 문제</h2><span class="sect-sub">누르면 세부가 나옵니다</span></div>
+    <div class="igrid">
+      <div class="card ilist"><div class="issues" id="issues" role="group" aria-label="문제 목록"></div><p class="note" id="issue-more"></p></div>
+      <article class="card idetail" id="detail" aria-live="polite">
+        <header><div class="d-head"><h3 id="d-title">세부</h3><span id="d-mark"></span></div><p class="hint" id="d-say"></p></header>
+        <div class="body" id="d-price">
+          <ol class="steps" aria-live="polite">
+            <li class="step" id="s-auction">
+              <div class="st-top"><span class="no" aria-hidden="true">1</span><h3>경매</h3><span class="mark real">실제</span></div>
+              <p class="q">오늘 얼마에 팔렸나?</p>
+              <div class="big">-</div>
+              <p class="say">도매시장에서 낙찰될 때마다 값이 기록됩니다.</p>
+              <a class="more" href="ops.html">자료 모으는 과정</a>
+            </li>
+            <li class="step" id="s-price">
+              <div class="st-top"><span class="no" aria-hidden="true">2</span><h3>시세</h3><span class="mark real">실제</span></div>
+              <p class="q">평소보다 비싼가?</p>
+              <div class="big">-</div>
+              <p class="say">지난 7거래일의 보통 값과 견줍니다.</p>
+              <a class="more" href="prices.html">품목별 시세 보기</a>
+            </li>
+            <li class="step" id="s-cost">
+              <div class="st-top"><span class="no" aria-hidden="true">3</span><h3>원가</h3><span class="mark fake">가상 메뉴</span></div>
+              <p class="q">어느 메뉴가 영향을 받나?</p>
+              <div class="big">-</div>
+              <p class="say">이 재료를 쓰는 메뉴의 원가를 다시 계산합니다.</p>
+              <a class="more" href="orders.html">메뉴 원가 보기</a>
+            </li>
+            <li class="step" id="s-order">
+              <div class="st-top"><span class="no" aria-hidden="true">4</span><h3>발주 제안</h3><span class="mark fake">가상 매장</span></div>
+              <p class="q">내일 쓸 만큼 얼마나 살까?</p>
+              <div class="big">-</div>
+              <p class="say">예상 판매와 남은 재고로 매장마다 살 양을 제안합니다.</p>
+              <a class="more" href="orders.html">매장별 제안 보기</a>
+            </li>
+            <li class="step" id="s-approve">
+              <div class="st-top"><span class="no" aria-hidden="true">5</span><h3>승인</h3><span class="mark fake">가상 매장</span></div>
+              <p class="q">누가 결정하나?</p>
+              <div class="big">-</div>
+              <p class="say">시스템은 제안만 하고, 결정은 사람이 합니다.</p>
+              <a class="more" href="orders.html">승인 기록 보기</a>
+            </li>
+          </ol>
+          <h4 class="sub" id="t-title">최근 거래일 하루 평균</h4>
+          <div class="legend" id="legend-trend"></div>
+          <div class="chart mid" id="chart-trend"></div>
+          <details class="as-table"><summary>표로 보기</summary><div class="scroll short"><table class="tbl" id="tbl-trend"></table></div></details>
+        </div>
+        <div class="body" id="d-other" hidden>
+          <table class="tbl" id="tbl-issue"></table>
+          <p><a class="more" id="d-link" href="orders.html"></a></p>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <section class="sect" aria-labelledby="h-advice">
+    <div class="sect-head"><h2 id="h-advice">3. 누구에게 무엇을 제안하나</h2><span class="sect-sub">오늘 값에서 규칙으로 만든 제안입니다. 결정은 사람이 합니다</span></div>
+    <div class="advice" id="advice"></div>
   </section>
 </main>
 

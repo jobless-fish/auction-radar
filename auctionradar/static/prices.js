@@ -271,10 +271,16 @@
   }
 
   function render(d, now) {
-    data = d;
     renderStatus(d, now);
     renderKpis(d);
     const items = visible(d);
+    if (!data && location.hash) {  // 첫 화면에서 품목을 골라 들어온 경우 (prices.html#상추)
+      let want = "";
+      try { want = decodeURIComponent(location.hash.slice(1)); } catch { /* 잘못된 주소는 무시 */ }
+      const hit = d.items.find((i) => i.watch && i.label === want);
+      if (hit) selected = hit.key;
+    }
+    data = d;
     if (!d.items.some((i) => i.key === selected)) selected = null;
     if (!selected || !items.some((i) => i.key === selected)) {
       const pickFirst = items.find((i) => i.level === "spike_up") || items.find((i) => i.today) || items[0];

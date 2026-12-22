@@ -1,14 +1,14 @@
-// auction-radar 첫 화면(한눈에 보기). data/home.json을 읽어 품목 하나를 경매 → 시세 → 원가 → 발주 → 승인으로 보인다.
-// 글과 단계의 뼈대는 index.html에 있고, 여기서는 숫자만 채운다. 값이 없으면 뼈대의 설명을 그대로 둔다.
+// auction-radar 첫 화면. data/home.json을 읽어 ① 한눈에 보기 ② 지금 볼 문제와 세부 ③ 사용자별 제안을 그린다.
+// 품목 세부는 경매 → 시세 → 원가 → 발주 → 승인 순서다. 문제와 제안의 문장은 서버(advice.py)가 만든다.
 (() => {
   "use strict";
-  const { $, el, table, n, won, pct, md, wd, hm, mdhm, changeEl, amount, volumeText, legend, renderStatus, per, srcText, trendLegend, trendChart, start } = window.AR;
+  const { $, el, table, n, won, md, wd, hm, mdhm, changeEl, amount, volumeText, legend, renderStatus, kpi, per, srcText, trendLegend, trendChart, start } = window.AR;
   const STEPS = ["s-auction", "s-price", "s-cost", "s-order", "s-approve"];
   const LEVEL = { spike_up: "급등", up: "상승", flat: "평소와 비슷", down: "하락", spike_down: "급락" };
   const kg = (v) => Number(v).toLocaleString("ko-KR", { maximumFractionDigits: 1 });
   const rate = (v) => `${(v * 100).toFixed(1)}%`;
   const base = Object.fromEntries(STEPS.map((id) => [id, $(id).querySelector(".say").textContent]));
-  let picked = null; // 사람이 고른 품목. 없으면 맨 앞(오늘 가장 많이 오른 품목)
+  let picked = null; // 사람이 고른 세부: 문제의 id 또는 "price:품목". 없으면 값이 뛴 품목 문제부터
   let data = null;
 
   // big: 글자나 Node, say: 줄 목록. 둘 다 없으면 '-'와 뼈대 설명으로 되돌린다
@@ -35,15 +35,12 @@
     $("pick").replaceChildren(...board.map((x) => {
       const b = el("button", x.level.startsWith("spike") ? `tile ${x.level.replace("_", "-")}` : "tile");
       b.type = "button";
+      const id = `price:${x.label}`;
+      b.dataset.id = id;
       b.setAttribute("aria-pressed", x === it ? "true" : "false");
       b.append(el("strong", "", x.label), changeEl(x.change, d.move), el("span", "t-price", `${won(x.today.price)}${per(x.basis)}`),
         el("span", "t-vol", volumeText(x.volume, x.basis)));
-      b.addEventListener("click", () => {
-        picked = x.label;
-        render(data, Math.floor(Date.now() / 1000));
-        $("pick").querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
-        if (window.matchMedia("(max-width: 1100px)").matches) $("follow-item").scrollIntoView({ behavior: "smooth", block: "start" });
-      });
+      b.addEventListener("click", () => choose(id, "pick"));
       return b;
     }));
     const vols = d.items.map((x) => x.volume).filter(Boolean);
@@ -53,7 +50,6 @@
       short ? `평소 물량과의 비교는 낙찰 기록이 ${d.min_usual_days}거래일 쌓이면 나타납니다(지금 ${Math.max(...vols.map((v) => v.days))}일).` : "",
       board.length && d.absent.length ? `오늘 견줄 값이 없는 품목: ${d.absent.join(", ")}.` : "",
     ].filter(Boolean).join(" ");
-    $("follow-item").textContent = it ? `${it.label}${eul(it.label)} 따라가 보면` : "품목 하나가 거쳐 가는 과정";
     const day = d.day;
     $("day").textContent = day.date
       ? `${md(day.date)} (${wd(day.date)}) 거래일 · ${day.state === "진행 중" ? `경매 진행 중, ${hm(day.last_at)}까지` : "경매 마감"} · 전체 낙찰 ${n(day.trades)}건`
@@ -113,11 +109,9 @@
     const code = w.charCodeAt(w.length - 1) - 0xac00;
     return code >= 0 && code < 11172 && code % 28 ? "이" : "가";
   }
-  function eul(w) { return iga(w) === "이" ? "을" : "를"; }
 
   function renderTrend(d, it) {
-    $("t-title").textContent = it ? `${it.label}, 최근 거래일 하루 평균` : "최근 거래일 하루 평균";
-    $("t-sub").textContent = it ? `${per(it.basis)} · 오늘 값은 아직 확정 전입니다` : "";
+    $("t-title").textContent = it ? `최근 거래일 하루 평균 (${per(it.basis)}, 오늘 값은 확정 전)` : "최근 거래일 하루 평균";
     if (!it) {
       $("legend-trend").replaceChildren();
       $("chart-trend").replaceChildren(el("p", "note", "오늘 낙찰이 들어오면 그려집니다."));
@@ -132,26 +126,89 @@
 
   function renderExplain(d) {
     const e = d.explain;
-    $("e-sim").hidden = !(e && e.sim);
-    $("e-sub").textContent = e ? `${mdhm(e.at)}에 씀 · 문장 ${e.total}개 중 ${e.passed}개 통과` : "";
-    $("e-head").textContent = e ? e.headline : "아직 해설이 없습니다. 거래일마다 한 번, 발주 제안이 나온 뒤에 씁니다.";
-    $("e-points").replaceChildren(...(e ? e.points : []).map((p) => {
-      const li = el("li");
-      li.append(el("span", `kind ${p.kind}`, p.kind === "fact" ? "사실" : "추정"), el("span", "", p.text));
-      return li;
+    $("e-line").hidden = !e;
+    if (!e) return;
+    $("e-head").textContent = e.sim ? `(가상 응답) ${e.headline}` : e.headline;
+    $("e-sub").textContent = `${mdhm(e.at)}에 씀 · 문장 ${e.total}개 중 ${e.passed}개 검증 통과`;
+  }
+
+  const TAG = { now: "오늘 결정", warn: "문제", info: "알아 둘 것" };
+  function mark(fake) { return el("span", fake ? "mark fake" : "mark real", fake ? "가상" : "실제"); }
+  function renderIssues(d, id) {
+    $("issues").replaceChildren(...d.issues.list.map((x) => {
+      const b = el("button", "issue");
+      b.type = "button";
+      b.dataset.id = x.id;
+      b.setAttribute("aria-pressed", x.id === id ? "true" : "false");
+      b.append(el("span", `itag ${x.level}`, TAG[x.level]), el("strong", "", x.title), el("span", "i-val", x.value), el("span", "i-sub", x.sub));
+      b.addEventListener("click", () => choose(x.id, "issues"));
+      return b;
+    }));
+    const more = d.issues.more;
+    $("issue-more").textContent = !d.issues.list.length ? "지금 눈에 띄는 문제가 없습니다. 시황판에서 품목을 눌러 세부를 볼 수 있습니다."
+      : more.length ? `급등한 품목이 더 있습니다: ${more.join(", ")}. 시황판에서 누르면 세부가 나옵니다.` : "";
+  }
+  function renderDetail(d, id, it) {
+    const x = d.issues.list.find((v) => v.id === id && v.kind !== "price");
+    $("d-price").hidden = !!x;
+    $("d-other").hidden = !x;
+    if (x) {
+      $("d-title").textContent = x.title;
+      $("d-mark").replaceChildren(mark(x.fake));
+      $("d-say").textContent = x.say;
+      table($("tbl-issue"), x.head.map((t, i) => (i && x.kind !== "data" ? { t, num: 1 } : t)), x.rows, "없음");
+      $("d-link").href = x.link[0];
+      $("d-link").textContent = x.link[1];
+      return;
+    }
+    $("d-title").textContent = it ? `${it.label}, 경매에서 발주까지` : "품목 하나가 거쳐 가는 과정";
+    $("d-mark").replaceChildren();
+    $("d-say").textContent = it ? "도매시장에서 바뀐 값이 메뉴 원가와 내일 발주로 이어지는 과정입니다." : "오늘 낙찰이 들어오면 숫자가 채워집니다.";
+    $("s-price").querySelector(".more").href = it ? `prices.html#${encodeURIComponent(it.label)}` : "prices.html";
+    renderSteps(d, it);
+    renderTrend(d, it);
+  }
+  function renderAdvice(d) {
+    $("advice").replaceChildren(...d.advice.map((a) => {
+      const c = el("article", "card adv");
+      const top = el("div", "adv-top");
+      top.append(el("strong", "", a.who), el("small", "", a.org), mark(a.fake));
+      const go = el("a", "more", a.link[1]);
+      go.href = a.link[0];
+      const dl = el("dl");
+      dl.append(el("dt", "", "지금 되는 것"), el("dd", "", a.now), el("dt", "next", "넓힐 수 있는 것"), el("dd", "", a.next));
+      c.append(top, el("h3", "", a.title), el("p", "", a.why), go, dl);
+      return c;
     }));
   }
 
-  function current(d) { return d.items.find((x) => x.label === picked) || d.items[0] || null; }
+  // 고른 것이 사라졌으면(값이 바뀌어 문제에서 빠짐) 처음 고르는 것으로 돌아간다
+  function current(d) {
+    const ids = d.issues.list.map((x) => x.id).concat(d.items.map((x) => `price:${x.label}`));
+    if (ids.includes(picked)) return picked;
+    const first = d.issues.list.find((x) => x.kind === "price") || d.issues.list[0];
+    return first ? first.id : ids[0] || null;
+  }
+  function choose(id, from) {
+    picked = id;
+    render(data, Math.floor(Date.now() / 1000));
+    [...$(from).children].find((b) => b.dataset.id === id)?.focus({ preventScroll: true });
+    const box = $("detail").getBoundingClientRect();
+    if (box.top < 0 || box.top > window.innerHeight * 0.6) $("detail").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  function itemOf(d, id) { return d.items.find((x) => `price:${x.label}` === id) || null; }
   function render(d, now) {
     data = d;
-    const it = current(d);
+    const id = current(d);
+    const it = itemOf(d, id);
     renderStatus(d, now);
+    $("glance").replaceChildren(...d.glance.map((g) => kpi(g.label, g.value, "", g.sub, g.level)));
     renderPick(d, it);
-    renderSteps(d, it);
-    renderTrend(d, it);
     renderExplain(d);
+    renderIssues(d, id);
+    renderDetail(d, id, it);
+    renderAdvice(d);
     $("foot-method").textContent = ` 원가는 경매가에 유통 비용을 더해(×${d.markup}) 계산합니다.`;
   }
-  start({ url: "data/home.json", render, tick: renderStatus, resize: (d) => renderTrend(d, current(d)) });
+  start({ url: "data/home.json", render, tick: renderStatus, resize: (d) => renderDetail(d, current(d), itemOf(d, current(d))) });
 })();

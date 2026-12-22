@@ -93,7 +93,7 @@ def export_site(conn: sqlite3.Connection, out: Path, now: int, s: Settings, *, c
     ex["cadence_s"] = cadence_s
     ex["health"] = data["health"]
     pr["impact"] = home.impact(pr, od)
-    hm = home.snapshot(pr, od, ex)
+    hm = home.snapshot(pr, od, ex, fc, data["health"])
     hm["cadence_s"] = cadence_s
     hm["health"] = data["health"]
     sizes = {}
