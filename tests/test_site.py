@@ -1,6 +1,7 @@
 """운영 화면: 수집기 상태 판정, 화면 데이터(키 없음), 정적 파일 만들기와 바꿔 끼우기."""
 
 import json
+import re
 
 from auctionradar import cli, db
 from auctionradar.collect import Collector, make_client
@@ -72,19 +73,23 @@ def test_export_and_swap(fake, conn, settings, clock, tmp_path):
     out = tmp_path / "www" / "site"
     info = publish_site(conn, out, int(clock.t), settings, cadence_s=60)
     assert out.is_symlink() and info["health"] == "warn"
-    for page, script in (("index.html", "prices.js"), ("forecast.html", "forecast.js"), ("orders.html", "orders.js"),
+    for page, script in (("index.html", "home.js"), ("prices.html", "prices.js"), ("forecast.html", "forecast.js"), ("orders.html", "orders.js"),
                          ("explain.html", "explain.js"), ("ops.html", "ops.js")):
         html = (out / page).read_text()
         assert "Content-Security-Policy" in html and "script-src 'self'" in html and 'name="ar-cadence" content="60"' in html
         assert '<script src="common.js" defer></script>' in html and f'<script src="{script}" defer></script>' in html
         assert 'href="./"' in html and 'href="forecast.html"' in html and 'href="orders.html"' in html  # 화면을 오가는 탭
-        assert 'href="ops.html"' in html and 'href="explain.html"' in html
+        assert 'href="ops.html"' in html and 'href="explain.html"' in html and 'href="prices.html"' in html
+        if page != "index.html":  # 처음 온 사람을 위한 안내 줄: 이 화면이 답하는 질문과 다음 화면
+            assert html.count('<p class="guide">') == 1 and html.count('class="next" href="') == 1
     # 발주 화면: 공개는 읽기만(data-admin="0"), 관리자 화면은 같은 틀에서 경로·탭만 바꾼다
     orders_html = (out / "orders.html").read_text()
     assert 'data-admin="0"' in orders_html and "가상 식당 체인" in orders_html
     admin = (out / "admin" / "index.html").read_text()
     assert 'data-admin="1"' in admin and 'src="../orders.js"' in admin and 'href="../style.css"' in admin
     assert '<a href="./" aria-current="page">승인</a>' in admin and 'href="../ops.html"' in admin
+    assert '<a href="../">한눈에 보기</a>' in admin and '<a href="../prices.html">오늘 시세</a>' in admin
+    assert not re.search(r'href="(?!\.\./|\./")', admin)  # 관리자 화면(한 단계 아래)에 고치지 않은 링크가 남지 않는다
     assert 'href="../explain.html"' in admin and 'id="draft"' in admin  # 관리자 화면에만 '초안 넣기'가 움직인다
     assert "Content-Security-Policy" in admin and "form-action 'none'" in admin
     od = json.loads((out / "data" / "orders.json").read_text())
@@ -94,7 +99,7 @@ def test_export_and_swap(fake, conn, settings, clock, tmp_path):
     assert ex["cadence_s"] == 60 and ex["health"] == data_health(out) and ex["current"] is None and ex["history"] == []
     assert ex["config"]["model"] == "claude-opus-5-5" and ex["metrics"]["calls"] == 0
     assert "drafts" not in ex  # 초안 넣기는 관리자 데이터(api/orders)에서만
-    for name in ("common.js", "ops.js", "prices.js", "forecast.js", "orders.js", "explain.js"):
+    for name in ("common.js", "home.js", "ops.js", "prices.js", "forecast.js", "orders.js", "explain.js"):
         js = (out / name).read_text()
         assert ".innerHTML" not in js and "insertAdjacentHTML" not in js and "eval(" not in js and "document.write" not in js
     data = json.loads((out / "data" / "ops.json").read_text())
@@ -105,6 +110,8 @@ def test_export_and_swap(fake, conn, settings, clock, tmp_path):
     fc = json.loads((out / "data" / "forecast.json").read_text())
     assert fc["cadence_s"] == 60 and fc["health"] == data["health"] and fc["base"] == "2026-12-16"
     assert [i["label"] for i in fc["next"]] == ["배추"] and set(fc["next"][0]["preds"]) == {"naive"}  # 하루치라 7일 평균(3일 이상)은 아직 없다
+    hm = json.loads((out / "data" / "home.json").read_text())
+    assert hm["cadence_s"] == 60 and hm["health"] == data["health"] and hm["day"] == pr["day"] and hm["fictional"] is True
     first = out.resolve()
     publish_site(conn, out, int(clock.t) + 60, settings)
     assert out.resolve() != first and not first.exists()  # 지난 폴더는 지운다
@@ -128,6 +135,8 @@ def test_empty_db_still_renders(tmp_path, settings, clock):
     od = json.loads((tmp_path / "s" / "data" / "orders.json").read_text())
     assert od["current"] == [] and od["audit"] == [] and od["verify"]["n"] == 0 and info["pending"] == 0
     assert (tmp_path / "s" / "admin" / "index.html").exists()
+    hm = json.loads((tmp_path / "s" / "data" / "home.json").read_text())
+    assert hm["items"] == [] and hm["approval"] is None and hm["explain"] is None and hm["day"]["date"] is None
     ex = json.loads((tmp_path / "s" / "data" / "explain.json").read_text())
     assert ex["state"] is None and ex["latest"] is None and ex["metrics"]["cost"] == 0
 

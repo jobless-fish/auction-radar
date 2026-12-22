@@ -1,6 +1,7 @@
 """화면을 정적 파일로 만든다 (상시 서버에서 Caddy가 내려 준다).
 
-- index.html: 오늘 시세 (data/prices.json)
+- index.html: 한눈에 보기 (data/home.json, 아래 화면들의 값을 옮겨 담은 것)
+- prices.html: 오늘 시세 (data/prices.json)
 - forecast.html: 예측·채점 (data/forecast.json)
 - orders.html: 발주(가상 식당 체인, 읽기 전용) (data/orders.json)
 - explain.html: Claude 해설(근거 숫자·검증·발주 초안) (data/explain.json)
@@ -23,13 +24,13 @@ from pathlib import Path
 from typing import Any
 
 from .config import Settings
-from . import explain, forecast, orders, prices
+from . import explain, forecast, home, orders, prices
 from .ops import snapshot
 
 STATIC_DIR = Path(__file__).parent / "static"
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; "
        "font-src 'self'; base-uri 'none'; form-action 'none'")
-PAGES = ("index.html", "forecast.html", "orders.html", "explain.html", "ops.html")
+PAGES = ("index.html", "prices.html", "forecast.html", "orders.html", "explain.html", "ops.html")
 ADMIN_PAGE = "admin/index.html"
 # 관리자 화면은 발주 화면(orders.html)을 그대로 쓰고, 이 바꿈만 한다(한 벌만 고치면 되게)
 ADMIN_SWAPS = (
@@ -39,14 +40,16 @@ ADMIN_SWAPS = (
     ('src="orders.js"', 'src="../orders.js"'),
     ('data-admin="0"', 'data-admin="1"'),
     ('<a class="brand" href="./"', '<a class="brand" href="../"'),
-    ('<a href="./">오늘 시세</a>', '<a href="../">오늘 시세</a>'),
+    ('<a href="./">한눈에 보기</a>', '<a href="../">한눈에 보기</a>'),
+    ('<a href="prices.html">', '<a href="../prices.html">'),
     ('<a href="forecast.html">', '<a href="../forecast.html">'),
     ('<a href="orders.html" aria-current="page">발주</a>',
      '<a href="../orders.html">발주</a>\n    <a href="./" aria-current="page">승인</a>'),
     ('<a href="explain.html">', '<a href="../explain.html">'),
     ('<a href="ops.html">', '<a href="../ops.html">'),
+    ('<a class="next" href="explain.html">', '<a class="next" href="../explain.html">'),
 )
-STATIC_FILES = ("common.js", "ops.js", "prices.js", "forecast.js", "orders.js", "explain.js", "style.css")
+STATIC_FILES = ("common.js", "home.js", "ops.js", "prices.js", "forecast.js", "orders.js", "explain.js", "style.css")
 
 
 def page_html(cadence_s: int, name: str = "index.html") -> str:
@@ -89,9 +92,12 @@ def export_site(conn: sqlite3.Connection, out: Path, now: int, s: Settings, *, c
     ex = explain.snapshot(conn, now)  # 키는 읽지 않는다: 상태는 해설 서비스가 DB에 남긴 것을 쓴다
     ex["cadence_s"] = cadence_s
     ex["health"] = data["health"]
+    hm = home.snapshot(pr, od, ex)
+    hm["cadence_s"] = cadence_s
+    hm["health"] = data["health"]
     sizes = {}
     for name, d in (("ops.json", data), ("prices.json", pr), ("forecast.json", fc), ("orders.json", od),
-                    ("explain.json", ex)):
+                    ("explain.json", ex), ("home.json", hm)):
         body = json.dumps(d, ensure_ascii=False, separators=(",", ":"))
         (out / "data" / name).write_text(body, encoding="utf-8")
         sizes[name] = len(body.encode())

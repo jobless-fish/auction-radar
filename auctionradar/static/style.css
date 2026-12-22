@@ -418,6 +418,59 @@ h3.sub small { font-weight: 500; color: var(--text-3); margin-left: 4px; }
   .points .kind, .chip, .sim-banner { border: 1px solid CanvasText; }
 }
 
+/* 첫 화면(한눈에 보기)과 화면마다 맨 위의 안내 줄 */
+.guide { margin: 0 0 12px; font-size: 14px; line-height: 1.6; color: var(--text-secondary); text-wrap: pretty; }
+.guide strong { color: var(--text-primary); font-size: 15px; margin-right: 4px; }
+.guide .next, .more { color: var(--accent); font-weight: 600; text-decoration: none; white-space: nowrap; }
+.guide .next { margin-left: 6px; }
+.guide .next::after, .more::after { content: " ›"; }
+.guide .next:hover, .more:hover { text-decoration: underline; text-underline-offset: 3px; }
+.guide, .home { word-break: keep-all; overflow-wrap: anywhere; }
+.home { max-width: 1480px; }
+.hero { padding: 14px 0 18px; }
+.hero h1 { margin: 0 0 6px; font-size: 26px; line-height: 1.35; letter-spacing: -0.02em; text-wrap: balance; }
+.hero p { margin: 0; font-size: 15px; line-height: 1.65; color: var(--text-secondary); max-width: 68ch; text-wrap: pretty; }
+.hero .mark-key { margin-top: 10px; font-size: 13px; }
+.mark { display: inline-block; padding: 0 7px; border-radius: 4px; font-size: 11.5px; line-height: 19px; font-weight: 600; white-space: nowrap; border: 1px solid var(--border); }
+.mark.real { color: var(--accent-ink); background: var(--accent-soft); border-color: transparent; }
+.mark.fake { color: var(--text-secondary); border-style: dashed; border-color: var(--axis); }
+.mark-key .mark.fake { margin-left: 12px; }
+.follow { background: var(--surface-1); border: 1px solid var(--border); border-radius: 6px; }
+.follow-head { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+.follow-head h2 { margin: 0; font-size: 15px; }
+.follow-head .seg { margin: 0; flex-wrap: wrap; }
+.follow-day { margin-left: auto; color: var(--text-secondary); font-size: 12.5px; }
+.seg button[aria-pressed="true"] { background: var(--surface-1); color: var(--text-primary); box-shadow: 0 0 0 1px var(--border); }
+.seg button:focus-visible, .more:focus-visible, .guide .next:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.step { position: relative; display: flex; flex-direction: column; padding: 16px 16px 14px 20px; min-width: 0; }
+.step + .step { border-left: 1px solid var(--border); }
+.step + .step::before {  /* 앞 단계에서 이어진다는 화살표 */
+  content: ""; position: absolute; left: -6px; top: 23px; width: 10px; height: 10px; transform: rotate(45deg);
+  background: var(--surface-1); border-top: 1px solid var(--axis); border-right: 1px solid var(--axis);
+}
+.st-top { display: flex; align-items: center; gap: 8px; }
+.st-top h3 { margin: 0; font-size: 14px; white-space: nowrap; }
+.st-top .mark { margin-left: auto; }
+.st-top .no { width: 22px; height: 22px; flex: none; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; color: var(--surface-1); background: var(--accent); }
+.step .q { margin: 10px 0 0; color: var(--text-secondary); font-size: 13px; }
+.step .big { display: flex; align-items: baseline; flex-wrap: wrap; min-height: 34px; font-size: 25px; font-weight: 700; line-height: 1.35; letter-spacing: -0.01em; }
+.step .big small { font-size: 13px; font-weight: 500; letter-spacing: 0; color: var(--text-secondary); margin-left: 4px; }
+.step .big .chg i { font-size: 15px; }
+.step .from-to { display: inline-flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.step .from-to small { margin: 0; font-size: 16px; }
+.step .from-to i { font-style: normal; font-weight: 400; font-size: 16px; color: var(--text-3); }
+.step.none .big { color: var(--text-3); }
+.step .say { margin: 4px 0 12px; font-size: 13px; line-height: 1.6; color: var(--text-secondary); text-wrap: pretty; }
+.step .more { margin-top: auto; font-size: 13px; }
+.hgrid { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 6fr); gap: 12px; margin-top: 12px; }
+.hgrid .card { height: auto; }
+.e-head { margin: 4px 0 10px; font-size: 17px; font-weight: 700; line-height: 1.45; text-wrap: pretty; }
+.e-points { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 8px; font-size: 13.5px; line-height: 1.6; }
+.e-points li { display: flex; gap: 8px; align-items: baseline; }
+.e-points .kind { flex: none; font-size: 11.5px; font-weight: 600; color: var(--text-3); }
+#card-explain .more { margin-top: auto; font-size: 13px; }
+
 /* 말풍선 */
 .tip {
   position: fixed; z-index: 20; pointer-events: none; background: var(--surface-1); color: var(--text-primary);
@@ -438,15 +491,29 @@ h3.sub small { font-weight: 500; color: var(--text-3); margin-left: 4px; }
   .fgrid .card .body.scroll { max-height: 420px; }
   .chart-col .chart { flex: none; height: 220px; }
   .card.tall { height: auto; min-height: 0; max-height: none; }
-  .card.tall .body.scroll { max-height: none; overflow: visible; }
+  .card.tall .body.scroll { max-height: none; overflow: auto visible; }  /* 세로로는 다 펴고, 넓은 표는 카드 안에서 옆으로 민다 */
   #card-table .body.scroll { max-height: 520px; overflow: auto; }
   #card-detail { scroll-margin-top: 80px; }
 }
+@media (max-width: 1100px) {
+  .hgrid { grid-template-columns: minmax(0, 1fr); }
+  .steps { grid-template-columns: minmax(0, 1fr); }
+  .step { padding: 14px 16px; }
+  .step + .step { border-left: 0; border-top: 1px solid var(--border); }
+  .step + .step::before { left: 22px; top: -6px; transform: rotate(135deg); }
+  .step .q { margin-top: 6px; }
+  .st-top .mark { margin-left: 0; }
+  .step .say { margin-bottom: 6px; }
+  .follow-day { margin-left: 0; }
+}
 @media (max-width: 760px) {
+  .hero { padding: 4px 0 14px; }
+  .hero h1 { font-size: 21px; }
   .grid { grid-template-columns: minmax(0, 1fr); }
   .hide-sm { display: none; }
   .top { position: static; }  /* 좁은 화면에서는 머리가 두세 줄이라 붙여 두지 않는다 */
-  .tabs a { padding: 4px 9px; }
+  .tabs { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .tabs a { padding: 4px 9px; white-space: nowrap; }
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .kpi .value { font-size: 20px; }
   .card.wide { grid-column: auto; }

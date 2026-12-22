@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>auction-radar · 오늘 경매 시세</title>
+<title>auction-radar · 한눈에 보기</title>
 <link rel="stylesheet" href="style.css">
 <script src="common.js" defer></script>
-<script src="prices.js" defer></script>
+<script src="home.js" defer></script>
 </head>
 <body class="viz-root">
 <header class="top">
@@ -15,7 +15,8 @@
     <span class="brand-text"><strong>auction-radar</strong><small>전국 공영도매시장 경매 시세</small></span>
   </a>
   <nav class="tabs" aria-label="화면 고르기">
-    <a href="./" aria-current="page">오늘 시세</a>
+    <a href="./" aria-current="page">한눈에 보기</a>
+    <a href="prices.html">오늘 시세</a>
     <a href="forecast.html">예측</a>
     <a href="orders.html">발주</a>
     <a href="explain.html">해설</a>
@@ -27,43 +28,81 @@
   <div class="updated" id="updated"></div>
 </header>
 
-<main>
-  <section class="kpis" id="kpis" aria-label="요약"></section>
+<main class="home">
+  <section class="hero">
+    <h1>도매시장 경매가가 오르면, 식당은 내일 얼마나 사야 할까?</h1>
+    <p>전국 공영도매시장의 경매 자료를 계속 모아 평소 값과 견주고, 메뉴 원가와 내일 발주까지 이어 주는 서비스입니다.
+      아래에서 품목 하나가 거쳐 가는 과정을 따라가 보세요.</p>
+    <p class="mark-key"><span class="mark real">실제</span> 경매 자료로 계산한 값 <span class="mark fake">가상</span> 설명하려고 지어낸 식당의 메뉴·판매·재고</p>
+  </section>
 
-  <section class="pgrid">
-    <article class="card tall" id="card-table">
+  <section class="follow" aria-labelledby="follow-title">
+    <div class="follow-head">
+      <h2 id="follow-title">오늘 따라갈 품목</h2>
+      <div class="seg" id="pick" role="group" aria-label="따라갈 품목"></div>
+      <span class="follow-day" id="day"></span>
+    </div>
+    <ol class="steps" aria-live="polite">
+      <li class="step" id="s-auction">
+        <div class="st-top"><span class="no" aria-hidden="true">1</span><h3>경매</h3><span class="mark real">실제</span></div>
+        <p class="q">오늘 얼마에 팔렸나?</p>
+        <div class="big">-</div>
+        <p class="say">도매시장에서 낙찰될 때마다 값이 기록됩니다.</p>
+        <a class="more" href="ops.html">자료 모으는 과정</a>
+      </li>
+      <li class="step" id="s-price">
+        <div class="st-top"><span class="no" aria-hidden="true">2</span><h3>시세</h3><span class="mark real">실제</span></div>
+        <p class="q">평소보다 비싼가?</p>
+        <div class="big">-</div>
+        <p class="say">지난 7거래일의 보통 값과 견줍니다.</p>
+        <a class="more" href="prices.html">품목별 시세 보기</a>
+      </li>
+      <li class="step" id="s-cost">
+        <div class="st-top"><span class="no" aria-hidden="true">3</span><h3>원가</h3><span class="mark fake">가상 메뉴</span></div>
+        <p class="q">어느 메뉴가 영향을 받나?</p>
+        <div class="big">-</div>
+        <p class="say">이 재료를 쓰는 메뉴의 원가를 다시 계산합니다.</p>
+        <a class="more" href="orders.html">메뉴 원가 보기</a>
+      </li>
+      <li class="step" id="s-order">
+        <div class="st-top"><span class="no" aria-hidden="true">4</span><h3>발주 제안</h3><span class="mark fake">가상 매장</span></div>
+        <p class="q">내일 쓸 만큼 얼마나 살까?</p>
+        <div class="big">-</div>
+        <p class="say">예상 판매와 남은 재고로 매장마다 살 양을 제안합니다.</p>
+        <a class="more" href="orders.html">매장별 제안 보기</a>
+      </li>
+      <li class="step" id="s-approve">
+        <div class="st-top"><span class="no" aria-hidden="true">5</span><h3>승인</h3><span class="mark fake">가상 매장</span></div>
+        <p class="q">누가 결정하나?</p>
+        <div class="big">-</div>
+        <p class="say">시스템은 제안만 하고, 결정은 사람이 합니다.</p>
+        <a class="more" href="orders.html">승인 기록 보기</a>
+      </li>
+    </ol>
+  </section>
+
+  <section class="hgrid">
+    <article class="card" id="card-trend">
       <header>
-        <h2>식자재 시세</h2>
-        <p class="hint">오늘 낙찰 평균을 평소(직전 7거래일 하루 값의 중앙값)와 견줍니다. 줄을 누르면 옆에 자세히 보입니다.</p>
-        <div class="seg" role="tablist" aria-label="품목 묶음">
-          <button type="button" role="tab" id="seg-watch" data-group="watch" aria-selected="true">관심 품목 <small>가상 식당 기준</small></button>
-          <button type="button" role="tab" id="seg-other" data-group="other" aria-selected="false">많이 거래된 품목</button>
-        </div>
+        <h2 id="t-title">최근 거래일 하루 평균</h2>
+        <p class="hint" id="t-sub"></p>
       </header>
-      <div class="body scroll"><table class="tbl price" id="tbl-prices"></table></div>
-    </article>
-
-    <article class="card tall" id="card-detail" aria-live="polite">
-      <header>
-        <div class="d-head"><h2 id="d-title">품목</h2><span id="d-level"></span></div>
-        <p class="hint" id="d-sub"></p>
-      </header>
-      <div class="body scroll">
-        <div class="dnums" id="d-nums"></div>
-
-        <h3 class="sub">오늘 경매가 흐름 <small id="d-flow-unit"></small></h3>
-        <div class="legend" id="legend-flow"></div>
-        <div class="chart mid" id="chart-flow" aria-label="오늘 경매가 흐름"></div>
-        <details class="as-table"><summary>표로 보기</summary><div class="scroll short"><table class="tbl" id="tbl-flow"></table></div></details>
-
-        <h3 class="sub">최근 거래일 하루 평균 <small id="d-trend-unit"></small></h3>
+      <div class="body">
         <div class="legend" id="legend-trend"></div>
-        <div class="chart mid" id="chart-trend" aria-label="최근 거래일 하루 평균"></div>
+        <div class="chart mid" id="chart-trend"></div>
         <details class="as-table"><summary>표로 보기</summary><div class="scroll short"><table class="tbl" id="tbl-trend"></table></div></details>
-
-        <h3 class="sub">시장별 오늘 평균</h3>
-        <table class="tbl" id="tbl-markets"></table>
-        <p class="note" id="d-check"></p>
+      </div>
+    </article>
+    <article class="card" id="card-explain">
+      <header>
+        <h2>Claude가 풀어 쓴 오늘 상황 <small class="h-sub" id="e-sub"></small></h2>
+        <p class="hint">AI가 위 숫자들을 읽고 쓴 글입니다. 코드가 근거 숫자와 다시 맞춰 보고 통과한 문장만 싣습니다.</p>
+      </header>
+      <div class="body">
+        <p class="sim-banner" id="e-sim" hidden><strong>가상 응답</strong> 가짜 Claude 서버가 만든 글입니다. 실제 Claude의 답이 아닙니다.</p>
+        <p class="e-head" id="e-head"></p>
+        <ul class="e-points" id="e-points"></ul>
+        <a class="more" href="explain.html">근거 숫자와 함께 보기</a>
       </div>
     </article>
   </section>
@@ -71,7 +110,7 @@
 
 <footer class="foot">
   자료: 공공데이터포털 · 한국농수산식품유통공사 전국 공영도매시장 실시간 경매정보·정산정보 (이용허락 제한 없음).
-  관심 품목 목록과 '가상 식당'은 설명을 위해 만든 가상 설정이고, 가격은 경매 자료에서 계산합니다.
+  식당 체인의 매장·메뉴·판매·재고·발주는 지어낸 것이고, 가격은 경매 자료에서 계산합니다.
   <span id="foot-method"></span>
 </footer>
 <div class="tip" id="tip" role="tooltip" hidden></div>

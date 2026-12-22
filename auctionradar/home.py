@@ -1,0 +1,107 @@
+"""첫 화면('한눈에 보기')에 쓸 값 고르기.
+
+처음 온 사람이 품목 하나를 따라 경매 → 시세 → 원가 → 발주 → 승인을 볼 수 있게,
+이미 만든 네 화면의 데이터(시세·발주·해설)에서 필요한 값만 옮겨 담는다. 여기서 새로 계산하는 숫자는
+매장별 제안의 합계뿐이다(같은 값이 화면마다 다르게 보이지 않게).
+
+품목 고르기: 가상 식당 메뉴에 들어가고 오늘 시세와 평소가 다 있는 품목 중에서
+- 평소보다 오른 품목(±5% 넘음)이 있으면 가장 많이 오른 것이 맨 앞
+- 없으면 가장 많이 움직인 것이 맨 앞
+뒤에는 많이 움직인 순서로 최대 5개까지 둔다(화면에서 바꿔 볼 수 있다).
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+MAX_ITEMS = 5
+MAX_POINTS = 3
+SKIP_LEVELS = ("thin", "no_usual", "no_today")  # 판정하지 않는 품목은 앞세우지 않는다
+
+
+def _pick(prices: dict, used: set[str]) -> list[dict]:
+    move = prices["method"]["move"]
+    items = [i for i in prices["items"]
+             if i["watch"] and i["label"] in used and i["today"] and i["usual"]
+             and i["change"] is not None and i["level"] not in SKIP_LEVELS]
+    items.sort(key=lambda i: (-abs(i["change"]), i["label"]))
+    risen = [i for i in items if i["change"] > move]
+    if risen:
+        lead = max(risen, key=lambda i: i["change"])
+        items.remove(lead)
+        items.insert(0, lead)
+    return items[:MAX_ITEMS]
+
+
+def _menu(orders: dict, label: str) -> dict | None:
+    """이 품목 때문에 원가율이 가장 많이 움직인 메뉴 하나.
+
+    원가율은 메뉴의 재료 전체로 계산한다. 그래서 이 품목이 민 방향과 원가율이 움직인 방향이 같은 메뉴를 먼저 고른다
+    (대파가 내렸는데 다른 재료 때문에 원가율이 오른 메뉴를 보여 주면 헷갈린다)."""
+    best = None
+    for m in orders["costs"].get("menus", []):
+        if m.get("ratio_now") is None or m.get("ratio_usual") is None:
+            continue
+        d = next((x for x in m.get("drivers", []) if x["item"] == label), None)
+        if d is None or d.get("delta") is None:
+            continue
+        same = (m["ratio_now"] - m["ratio_usual"]) * d["delta"] > 0
+        weight = (same, abs(d["delta"]) / m["price"])
+        if best is None or weight > best[0]:
+            best = (weight, m, d)
+    if best is None:
+        return None
+    _, m, d = best
+    return {"name": m["name"], "g": d["g"], "delta": d["delta"], "ratio_usual": m["ratio_usual"],
+            "ratio_now": m["ratio_now"], "missing": m.get("missing", []),
+            "day": orders["prices"]["items"].get(label, {}).get("day")}
+
+
+def _order(orders: dict, label: str) -> dict | None:
+    """매장별 제안에서 이 품목의 합계와, 가장 많이 제안한 매장의 계산 근거."""
+    names = {s["id"]: s["name"] for s in orders["chain"]["stores"]}
+    rows = [(p, ln) for p in orders["current"] for ln in p["lines"] if ln["item"] == label]
+    if not rows:
+        return None
+    p, ln = max(rows, key=lambda r: r[1]["suggested"] or 0)
+    return {"total": round(sum(x["suggested"] or 0 for _, x in rows), 1), "stores": len(rows),
+            "store": names.get(p["store"], p["store"]), "qty": ln["suggested"], "reason": ln["reason"]}
+
+
+def _approval(orders: dict) -> dict | None:
+    cur = orders["current"]
+    if not cur:
+        return None
+    counts: dict[str, int] = {}
+    for p in cur:
+        counts[p["status"]] = counts.get(p["status"], 0) + 1
+    return {"order_day": cur[0]["order_day"], "deliver_day": cur[0]["deliver_day"], "deadline_at": cur[0]["deadline_at"],
+            "total": len(cur), "counts": counts}
+
+
+def _explain(explain: dict) -> dict | None:
+    c = explain["current"]
+    if not c or not c["checked"].get("headline"):
+        return None
+    k = c["checked"]
+    return {"at": c["at"], "sim": c["sim"], "headline": k["headline"], "passed": c["passed"], "total": c["total"],
+            "points": [{"kind": p["kind"], "text": p["text"]} for p in k["points"][:MAX_POINTS]]}
+
+
+def snapshot(prices: dict, orders: dict, explain: dict) -> dict[str, Any]:
+    used = {i for m in orders["chain"]["menus"] for i in m["recipe"]}
+    items = []
+    for i in _pick(prices, used):
+        top = i["markets"][0] if i["markets"] else None
+        items.append({
+            "label": i["label"], "basis": i["basis"], "level": i["level"], "change": i["change"],
+            "today": i["today"], "usual": i["usual"], "series": i["series"],
+            "market": {"name": top["name"], "share": top["share"]} if top else None,
+            "menu": _menu(orders, i["label"]), "order": _order(orders, i["label"]),
+        })
+    return {
+        "generated_at": prices["generated_at"], "today": orders["today"], "fictional": True,
+        "day": prices["day"], "move": prices["method"]["move"], "usual_days": prices["method"]["usual_days"],
+        "rules": {k: orders["rules"][k] for k in ("propose_hour", "deadline_hour")}, "markup": orders["chain"]["markup"],
+        "items": items, "approval": _approval(orders), "explain": _explain(explain),
+    }

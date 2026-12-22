@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>auction-radar · 오늘 경매 시세</title>
+<link rel="stylesheet" href="style.css">
+<script src="common.js" defer></script>
+<script src="prices.js" defer></script>
+</head>
+<body class="viz-root">
+<header class="top">
+  <a class="brand" href="./" aria-label="auction-radar 처음으로">
+    <span class="logo" aria-hidden="true">AR</span>
+    <span class="brand-text"><strong>auction-radar</strong><small>전국 공영도매시장 경매 시세</small></span>
+  </a>
+  <nav class="tabs" aria-label="화면 고르기">
+    <a href="./">한눈에 보기</a>
+    <a href="prices.html" aria-current="page">오늘 시세</a>
+    <a href="forecast.html">예측</a>
+    <a href="orders.html">발주</a>
+    <a href="explain.html">해설</a>
+    <a href="ops.html">수집 운영</a>
+  </nav>
+  <div class="status" id="status" data-level="none" role="status" aria-live="polite">
+    <span class="status-icon" aria-hidden="true"></span><span id="status-text">불러오는 중</span>
+  </div>
+  <div class="updated" id="updated"></div>
+</header>
+
+<main>
+  <p class="guide"><strong>이 식자재, 평소보다 비싼가?</strong> <span>오늘 낙찰 평균을 지난 7거래일의 보통 값과 견줘, 크게 벗어난 품목을 급등·급락으로 표시합니다.</span> <a class="next" href="forecast.html">다음: 내일 값은 얼마일까</a></p>
+  <section class="kpis" id="kpis" aria-label="요약"></section>
+
+  <section class="pgrid">
+    <article class="card tall" id="card-table">
+      <header>
+        <h2>식자재 시세</h2>
+        <p class="hint">오늘 낙찰 평균을 평소(직전 7거래일 하루 값의 중앙값)와 견줍니다. 줄을 누르면 옆에 자세히 보입니다.</p>
+        <div class="seg" role="tablist" aria-label="품목 묶음">
+          <button type="button" role="tab" id="seg-watch" data-group="watch" aria-selected="true">관심 품목 <small>가상 식당 기준</small></button>
+          <button type="button" role="tab" id="seg-other" data-group="other" aria-selected="false">많이 거래된 품목</button>
+        </div>
+      </header>
+      <div class="body scroll"><table class="tbl price" id="tbl-prices"></table></div>
+    </article>
+
+    <article class="card tall" id="card-detail" aria-live="polite">
+      <header>
+        <div class="d-head"><h2 id="d-title">품목</h2><span id="d-level"></span></div>
+        <p class="hint" id="d-sub"></p>
+      </header>
+      <div class="body scroll">
+        <div class="dnums" id="d-nums"></div>
+
+        <h3 class="sub">오늘 경매가 흐름 <small id="d-flow-unit"></small></h3>
+        <div class="legend" id="legend-flow"></div>
+        <div class="chart mid" id="chart-flow" aria-label="오늘 경매가 흐름"></div>
+        <details class="as-table"><summary>표로 보기</summary><div class="scroll short"><table class="tbl" id="tbl-flow"></table></div></details>
+
+        <h3 class="sub">최근 거래일 하루 평균 <small id="d-trend-unit"></small></h3>
+        <div class="legend" id="legend-trend"></div>
+        <div class="chart mid" id="chart-trend" aria-label="최근 거래일 하루 평균"></div>
+        <details class="as-table"><summary>표로 보기</summary><div class="scroll short"><table class="tbl" id="tbl-trend"></table></div></details>
+
+        <h3 class="sub">시장별 오늘 평균</h3>
+        <table class="tbl" id="tbl-markets"></table>
+        <p class="note" id="d-check"></p>
+      </div>
+    </article>
+  </section>
+</main>
+
+<footer class="foot">
+  자료: 공공데이터포털 · 한국농수산식품유통공사 전국 공영도매시장 실시간 경매정보·정산정보 (이용허락 제한 없음).
+  관심 품목 목록과 '가상 식당'은 설명을 위해 만든 가상 설정이고, 가격은 경매 자료에서 계산합니다.
+  <span id="foot-method"></span>
+</footer>
+<div class="tip" id="tip" role="tooltip" hidden></div>
+</body>
+</html>

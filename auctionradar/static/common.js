@@ -1,4 +1,4 @@
-// auction-radar 화면 공통 도구 (시세·예측·운영 화면이 함께 쓴다).
+// auction-radar 화면 공통 도구 (모든 화면이 함께 쓴다).
 // 데이터의 글자는 모두 textContent로만 넣는다(innerHTML 없음). 외부 자원은 쓰지 않는다.
 (() => {
   "use strict";
@@ -241,6 +241,60 @@
     hit.addEventListener("mouseleave", () => { cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); hideTip(); });
   }
 
+  // ---- 최근 거래일 추이: 하루 평균(선·점) + 오늘(빈 점, 잠정) + 평소 계산 구간(옅은 띠)·평소(점선) ----
+  // 시세 화면과 첫 화면이 함께 쓴다
+  const per = (b) => `원/${b}`;
+  const SRC = { settle: "정산정보", rt: "낙찰 원본 집계", live: "오늘 낙찰(잠정)" };
+  function usualLine(f, m, y, v, label) {
+    f.s.append(svg("line", { x1: m.l, x2: m.l + f.iw, y1: y(v), y2: y(v), class: "usual" }));
+    const t = svg("text", { x: m.l + f.iw + 6, y: y(v) + 4, class: "usual-label" });
+    t.textContent = label;
+    f.s.append(t);
+  }
+  function trendChart(box, item) {
+    const m = { l: 52, r: 58, t: 10, b: 22 };
+    const f = frame(box, `${item.label} 최근 거래일 하루 평균`, m);
+    const sr = item.series;
+    if (!sr.length) { noneText(f, m, "아직 모은 날이 없습니다"); box.append(f.s); return; }
+    const usual = item.usual && item.usual.price;
+    const vals = sr.map((p) => p.p).concat(usual ? [usual] : []);
+    const [lo, hi, ticks] = niceRange(Math.min(...vals), Math.max(...vals));
+    const slot = f.iw / sr.length;
+    const x = (i) => m.l + slot * (i + 0.5);
+    const y = (v) => m.t + (1 - (v - lo) / (hi - lo || 1)) * f.ih;
+    if (item.usual) {
+      const idx = sr.map((p, i) => (p.d >= item.usual.from && p.d <= item.usual.to ? i : -1)).filter((i) => i >= 0);
+      if (idx.length) {
+        f.s.append(svg("rect", { x: m.l + slot * idx[0], y: m.t, width: slot * (idx[idx.length - 1] - idx[0] + 1), height: f.ih, class: "usual-zone" }));
+      }
+    }
+    yAxis(f.s, ticks, y, m, f.W);
+    const every = Math.max(1, Math.ceil(sr.length / Math.max(2, Math.floor(f.iw / 56))));
+    sr.forEach((p, i) => {
+      if ((sr.length - 1 - i) % every) return;
+      const t = svg("text", { x: x(i), y: f.H - 6, "text-anchor": "middle", class: "tick" });
+      t.textContent = p.src === "live" ? "오늘" : md(p.d);
+      f.s.append(t);
+    });
+    if (usual) usualLine(f, m, y, usual, `평소 ${won(usual)}`);
+    const past = sr.map((p, i) => [p, i]).filter(([p]) => p.src !== "live");
+    if (past.length > 1) {
+      f.s.append(svg("path", { d: past.map(([p, i], k) => `${k ? "L" : "M"}${x(i).toFixed(1)},${y(p.p).toFixed(1)}`).join(""), class: "line" }));
+    }
+    const live = sr[sr.length - 1].src === "live" ? sr.length - 1 : -1;
+    if (live > 0 && past.length) {
+      const [lp, li] = past[past.length - 1];
+      f.s.append(svg("line", { x1: x(li), y1: y(lp.p), x2: x(live), y2: y(sr[live].p), class: "line dashed" }));
+    }
+    for (const [p, i] of past) f.s.append(svg("circle", { cx: x(i), cy: y(p.p), r: 4, class: "pt" }));
+    if (live >= 0) f.s.append(svg("circle", { cx: x(live), cy: y(sr[live].p), r: 5, class: "pt live" }));
+    hover(f, m, sr.map((_, i) => x(i)), (i) => {
+      const p = sr[i];
+      return { x: x(i), y: y(p.p), text: `${p.d} (${wd(p.d)})\n${won(p.p)}${per(item.basis)}\n${SRC[p.src] || p.src} · ${n(p.n)}${p.src === "settle" ? "행" : "건"}` };
+    });
+    box.append(f.s);
+  }
+
   // ---- 머리(상태)와 요약 칸 ---------------------------------------------
   function renderStatus(d, now) {
     const st = $("status");
@@ -295,5 +349,6 @@
     $, SVG, cadence, hm, mdhm, n, nowS, ago, until, sec, el, tag, table,
     showTip, moveTip, hideTip, withTip, svg, topRounded, niceMax, bars, renderStatus, kpi, start,
     won, pct, md, wd, changeEl, niceRange, frame, yAxis, noneText, legend, hover,
+    per, SRC, usualLine, trendChart,
   });
 })();

@@ -263,7 +263,7 @@ def _main(argv: list[str] | None, *, transport, now, sleep) -> int:
     pr.add_argument("--date", type=_day, help="기준일 (기본: 어제)")
     sub.add_parser("purge", help="보관 기간이 지난 행을 지운다")
     sub.add_parser("forecast", help="예측·채점을 한 번 돌린다 (기준일 예측·정답 채점·재학습·챔피언 교체·경보)")
-    st = sub.add_parser("site", help="화면을 정적 파일(index.html·forecast.html·orders.html·admin/·ops.html과 data/*.json)로 만든다")
+    st = sub.add_parser("site", help="화면을 정적 파일(index.html·prices.html·forecast.html·orders.html·admin/·ops.html과 data/*.json)로 만든다")
     st.add_argument("--out", required=True, help="만들 폴더")
     st.add_argument("--swap", action="store_true", help="옆 폴더에 만든 뒤 링크만 바꿔 끼운다(서버에서 1분마다)")
     st.add_argument("--cadence", type=int, default=60, help="화면이 다시 읽는 간격(초)")
