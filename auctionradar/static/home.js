@@ -2,7 +2,7 @@
 // 글과 단계의 뼈대는 index.html에 있고, 여기서는 숫자만 채운다. 값이 없으면 뼈대의 설명을 그대로 둔다.
 (() => {
   "use strict";
-  const { $, el, table, n, won, pct, md, wd, hm, mdhm, changeEl, legend, renderStatus, per, SRC, trendChart, start } = window.AR;
+  const { $, el, table, n, won, pct, md, wd, hm, mdhm, changeEl, legend, renderStatus, per, srcText, trendLegend, trendChart, start } = window.AR;
   const STEPS = ["s-auction", "s-price", "s-cost", "s-order", "s-approve"];
   const LEVEL = { spike_up: "급등", up: "상승", flat: "평소와 비슷", down: "하락", spike_down: "급락" };
   const kg = (v) => Number(v).toLocaleString("ko-KR", { maximumFractionDigits: 1 });
@@ -101,10 +101,10 @@
       table($("tbl-trend"), ["날짜", { t: "평균", num: 1 }], [], "아직 없음");
       return;
     }
-    legend($("legend-trend"), [["line-pt", "하루 평균"], ["live", "오늘(잠정)"], ["zone", "평소 계산 구간"], ["usual", "평소"]]);
+    legend($("legend-trend"), trendLegend(it));
     trendChart($("chart-trend"), it);
     table($("tbl-trend"), ["날짜", { t: "평균", num: 1 }, "출처"],
-      it.series.slice().reverse().map((p) => [`${p.d} (${wd(p.d)})`, won(p.p), SRC[p.src] || p.src]), "아직 없음");
+      it.series.slice().reverse().map((p) => [`${p.d} (${wd(p.d)})`, won(p.p), srcText(p)]), "아직 없음");
   }
 
   function renderExplain(d) {

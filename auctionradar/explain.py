@@ -185,7 +185,7 @@ def _last_day(it: dict, h: prices.History) -> dict:
         return it
     last, prev = ser[-1], [x["p"] for x in ser[:-1]][-prices.USUAL_DAYS:]
     cell = h.cells.get(it["key"], {}).get(it["basis"], {}).get(last["d"], {})
-    it["today"] = {"d": last["d"], "price": last["p"], "n": last["n"], "src": last["src"],
+    it["today"] = {"d": last["d"], "price": last["p"], "n": last["n"], "src": last["src"], "cov": last.get("cov"),
                    "base": cell["rt"][1] if "rt" in cell else None}
     it["usual"] = None
     it["change"] = None
@@ -245,6 +245,8 @@ def collect(conn: sqlite3.Connection, now: int) -> dict:
         if vol and vol[0] > 0 and t.get("base"):
             text += (f". 낙찰 물량 {_kg(t['base'])}{b}, 평소(직전 {vol[1]}거래일 중앙값) {_kg(vol[0])}{b}의 "
                      f"{_ratio(t['base'] / vol[0])}")
+        if t.get("cov"):
+            text += f" (그날 자료가 평소의 {t['cov']:.0%}만 모임)"
         if t["src"] == "live" and day["state"] == "진행 중":
             text += " (경매 진행 중이라 물량이 아직 덜 모였을 수 있음)"
         f.add("price", text + ".", item=it["label"], level=it["level"])
@@ -295,7 +297,8 @@ def collect(conn: sqlite3.Connection, now: int) -> dict:
         status = orders.STATUS.get(p["status"], p["status"])
         sig = [ln["item"] for ln in p["lines"] if ln["signal"] in ("up", "down") and ln["suggested"] > 0]
         text = (f"P{p['id']} {name}: {p['order_day']} 13:00에 낸 제안(받는 날 {p['deliver_day']} 아침), 상태 '{status}', "
-                f"합계 {_won(p['total']) + '원' if p['total'] is not None else '모름(경매가 없음)'}")
+                f"합계 {_won(p['total']) + '원' if p['total'] is not None else '모름(경매가 없음)'}"
+                + (f"(경매가 없는 {'·'.join(p['unpriced'])} 제외)" if p["total"] is not None and p["unpriced"] else ""))
         if p["status"] == "pending":
             text += f", 마감 {_hm(p['deadline_at'])}"
         if sig:

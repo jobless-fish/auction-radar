@@ -287,3 +287,63 @@ def test_empty_db_snapshot_and_cli(tmp_path, capsys):
     snap = forecast.snapshot(db.connect(path), at("2026-12-16", 13))
     assert snap["base"] is None and snap["next"] == [] and snap["champion"]["model"] == "naive"
     assert [m["m28"]["n"] for m in snap["models"]] == [0, 0, 0]
+
+
+# ---- 덜 모인 날 ----------------------------------------------------------------
+def weekdays(conn, last, price=500):
+    d = "2026-12-01"
+    while d <= last:
+        if date.fromisoformat(d).weekday() < 5:
+            put(conn, d, CABBAGE, price, src="settle", n=30000)
+            put(conn, d, CABBAGE, price, n=90000)
+        d = shift_day(d, 1)
+
+
+def test_no_forecast_from_partial_base(conn):
+    weekdays(conn, "2026-12-15")
+    put(conn, "2026-12-16", CABBAGE, 900, n=5000)
+    out = forecast.run(conn, at("2026-12-16", 13))
+    assert "기준일 2026-12-16 자료가 덜 모여 기다림" in out and not rows(conn)
+    put(conn, "2026-12-16", CABBAGE, 510, n=88000)  # 다 모이면 낸다
+    assert "기준일 2026-12-16 새 예측" in forecast.run(conn, at("2026-12-16", 14))
+
+
+def test_score_waits_for_partial_target_instead_of_skipping_it(conn):
+    weekdays(conn, "2026-12-14")
+    forecast.run(conn, at("2026-12-14", 13))
+    put(conn, "2026-12-15", CABBAGE, 900, n=5000)
+    put(conn, "2026-12-16", CABBAGE, 600, n=90000)
+    forecast.run(conn, at("2026-12-16", 13))
+    assert rows(conn, "2026-12-14")["naive"]["actual"] is None  # 16일을 다음 거래일로 잘못 쓰지 않는다
+    put(conn, "2026-12-15", CABBAGE, 550, src="settle", n=29000)
+    forecast.run(conn, at("2026-12-17", 9))
+    r = rows(conn, "2026-12-14")["naive"]
+    assert (r["target_date"], r["actual"], r["final"]) == ("2026-12-15", 550, 1)
+
+
+def test_partial_target_is_closed_unscored_after_waiting(conn):
+    weekdays(conn, "2026-12-14")
+    forecast.run(conn, at("2026-12-14", 13))
+    put(conn, "2026-12-15", CABBAGE, 900, n=5000)
+    forecast.run(conn, at("2026-12-22", 13))
+    assert rows(conn, "2026-12-14")["naive"]["final"] == 0
+    forecast.run(conn, at("2026-12-26", 13))
+    r = rows(conn, "2026-12-14")["naive"]
+    assert r["final"] == 1 and r["actual"] is None
+
+
+def test_old_scores_from_partial_base_are_voided_once(conn):
+    weekdays(conn, "2026-12-14")
+    put(conn, "2026-12-15", CABBAGE, 900, n=5000)
+    put(conn, "2026-12-16", CABBAGE, 500, n=90000)
+    conn.execute("INSERT INTO forecasts (base_date, item_key, model, label, basis, champion, base_price, pred, lo, hi, made_at, target_date, "
+                 "actual, actual_src, final) VALUES ('2026-12-15', 'w:배추', 'naive', '배추', 'kg', 1, 900, 900, 800, 1000, 0, "
+                 "'2026-12-16', 500, 'rt', 0)")
+    put(conn, "2026-12-15", CABBAGE, 505, src="settle", n=30000)  # 뒤에 정산이 다 차도, 예측은 6% 값으로 낸 것이다
+    forecast.run(conn, at("2026-12-16", 13))
+    r = rows(conn, "2026-12-15")["naive"]
+    assert r["final"] == 1 and r["actual"] is None and r["pred"] == 900  # 기록은 남는다
+    assert kinds(conn).count("void") == 1
+    assert next(m for m in forecast.snapshot(conn, at("2026-12-16", 13))["models"] if m["model"] == "naive")["m28"]["n"] == 0
+    forecast.run(conn, at("2026-12-16", 14))
+    assert kinds(conn).count("void") == 1

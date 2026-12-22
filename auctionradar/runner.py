@@ -164,6 +164,9 @@ class Runner:
                 r = col.settle_day(day, m)
                 refreshed += 1
                 new += r.new
+        again = col.recheck_settle(end_day=shift_day(today, -(self.s.settle_refresh_days + 1)), days=self.s.settle_recheck_days,
+                                   limit=self.s.settle_backfill_batch)
+        new += sum(r.new for r in again)
         back = col.backfill_settle(
             self.s.settle_backfill_days,
             end_day=shift_day(today, -(self.s.settle_refresh_days + 1)),
@@ -172,7 +175,7 @@ class Runner:
         )
         filled = [r for r in back if not r.skipped]
         new += sum(r.new for r in filled)
-        return f"최근 {self.s.settle_refresh_days}일 {refreshed}쌍 다시 · 지난날 {len(filled)}쌍 채움 · 새 행 {new:,}"
+        return f"최근 {self.s.settle_refresh_days}일 {refreshed}쌍 다시 · 덜 찬 날 {len(again)}쌍 다시 · 지난날 {len(filled)}쌍 채움 · 새 행 {new:,}"
 
     def _rollup(self) -> str:
         return prices.rollup(self.conn, self._now())

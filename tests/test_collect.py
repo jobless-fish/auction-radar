@@ -2,6 +2,7 @@ from dataclasses import replace
 
 import pytest
 
+from auctionradar import prices
 from auctionradar.api import ApiError
 from auctionradar.collect import Collector, make_client
 from conftest import KEY, settle_row, trade
@@ -141,3 +142,44 @@ def test_purge_by_retention(fake, conn, settings, clock):
     col.poll_realtime(DAY)
     out = col.purge()
     assert out["trades"] == 1 and count(conn) == 1
+
+
+def test_settle_refetch_replaces_changed_rows(fake, conn, settings, clock):
+    key = ("2026-12-15", "110001")
+    fake.settle[key] = [settle_row(i) for i in range(3)]
+    other = dict(settle_row(9, market="210001"))
+    fake.settle[("2026-12-15", "210001")] = [other]
+    col = collector(fake, conn, settings, clock)
+    col.settle_day(*key)
+    col.settle_day("2026-12-15", "210001")
+    prices.rollup(conn, clock())
+    fake.settle[key][0] = dict(settle_row(0), totprc="1800000")  # 같은 묶음의 물량이 늦게 더 찼다
+    r = col.settle_day(*key)
+    assert (r.total, r.new) == (3, 1)
+    assert conn.execute("SELECT COUNT(*), SUM(totprc) FROM settlements WHERE market_cd = '110001'").fetchone()[:] == (3, 3600000)
+    assert conn.execute("SELECT COUNT(*) FROM settlements WHERE market_cd = '210001'").fetchone()[0] == 1
+    assert "정산 1" in prices.rollup(conn, clock())  # 행 수가 같아도 다시 모은다
+    fake.settle[key] = []  # 빈 응답이 오면 있던 값을 지우지 않는다
+    col.settle_day(*key)
+    assert conn.execute("SELECT COUNT(*) FROM settlements WHERE market_cd = '110001'").fetchone()[0] == 3
+    assert conn.execute("SELECT total FROM settle_state WHERE market_cd = '110001'").fetchone()[0] == 3
+
+
+def test_recheck_settle_refetches_only_thin_days(fake, conn, settings, clock):
+    days = ["2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11"]
+    for d in days:
+        fake.settle[(d, "110001")] = [settle_row(i, day=d) for i in range(10)]
+    fake.settle[("2026-12-10", "110001")] = fake.settle[("2026-12-10", "110001")][:4]  # 절반도 안 참
+    fake.settle[("2026-12-11", "110001")] = []  # 아직 비었음
+    col = collector(fake, conn, settings, clock)
+    for d in [*days, "2026-12-13"]:  # 13일은 일요일: 평소를 모르니 다시 받지 않는다
+        col.settle_day(d, "110001")
+    kw = {"end_day": "2026-12-13", "days": 14, "limit": 50}
+    assert col.recheck_settle(**kw) == []  # 방금 받은 것은 다시 받지 않는다
+    clock.t += 12 * 3600
+    fake.settle[("2026-12-11", "110001")] = [settle_row(i, day="2026-12-11") for i in range(10)]
+    res = col.recheck_settle(**kw)
+    assert [(r.day, r.total, r.new) for r in res] == [("2026-12-11", 10, 10), ("2026-12-10", 4, 0)]
+    clock.t += 12 * 3600
+    assert [r.day for r in col.recheck_settle(**kw)] == ["2026-12-10"]
+    assert len(col.recheck_settle(**{**kw, "limit": 0})) == 0

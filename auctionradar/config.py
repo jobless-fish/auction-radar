@@ -50,6 +50,7 @@ class Settings:
     resync_budget_share: float = 0.7
     # 정산: 최근 며칠은 매번 다시 받고(늦게 들어오는 행), 그 앞은 빈 날짜·시장만 한 번에 이만큼씩 채운다
     settle_refresh_days: int = 2
+    settle_recheck_days: int = 14  # 그 앞 이만큼은 덜 찬 날짜·시장을 다시 받는다(정산은 며칠에 걸쳐 채워진다)
     settle_backfill_days: int = 90  # 예측 모델이 배울 지난 값(정산)을 이만큼 채운다
     settle_backfill_batch: int = 150
     # 실패가 이어지면 간격을 두 배씩 늘린다(이 값까지). 인증키 문제면 이만큼 쉬었다 다시 본다

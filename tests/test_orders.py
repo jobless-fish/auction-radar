@@ -399,3 +399,35 @@ def test_admin_refused_write_does_not_poison_a_reused_connection(admin, started)
     r = c.getresponse()
     assert r.status == 200 and json.loads(r.read())["status"] == "approved"
     c.close()
+
+
+# ---- 경매가 없는 품목이 섞였을 때 -------------------------------------------------------
+def test_total_sums_known_items_and_names_the_rest():
+    assert orders._total([("배추", 10, 500.0), ("새송이", 2, None), ("무", 0, None)]) == (5000, ["새송이"])
+    assert orders._total([("새송이", 2, None)]) == (None, ["새송이"])
+    assert orders._total([("무", 0, None)]) == (0, [])
+
+
+def test_old_unknown_totals_are_filled_from_lines(started):
+    conn = started
+    orders.run(conn, at(DAY, 13, 5))
+    pid = proposals(conn)["s1"]["id"]
+    conn.execute("UPDATE proposal_lines SET suggested = 0, unit_price = NULL WHERE proposal_id = ?", (pid,))
+    conn.execute("UPDATE proposal_lines SET suggested = 10, unit_price = 500 WHERE proposal_id = ? AND item = '배추'", (pid,))
+    conn.execute("UPDATE proposal_lines SET suggested = 2 WHERE proposal_id = ? AND item = '새송이'", (pid,))
+    conn.execute("UPDATE proposals SET total = NULL WHERE id = ?", (pid,))
+    conn.commit()
+    orders.run(conn, at(DAY, 13, 20))
+    cur = {p["store"]: p for p in orders.snapshot(conn, at(DAY, 13, 20))["current"]}
+    assert cur["s1"]["total"] == 5000 and cur["s1"]["unpriced"] == ["새송이"]
+
+
+def test_cost_trend_skips_items_without_any_price():
+    pr = prices(price=1000)
+    for i, r in pr["items"].items():
+        r["series"] = [["2026-12-15", 900.0], ["2026-12-16", 1000.0]]
+    pr["items"]["새송이"].update(price=None, series=[])
+    c = chain.menu_costs(pr)
+    assert [d for d, _ in c["trend"]["doenjang"]] == ["2026-12-15", "2026-12-16"]
+    m = next(x for x in c["menus"] if x["id"] == "doenjang")
+    assert m["missing"] == ["새송이"] and c["trend"]["doenjang"][-1][1] == m["ratio_now"]  # 원가와 추이가 같은 기준

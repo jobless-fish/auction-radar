@@ -221,6 +221,7 @@ details.as-table summary { cursor: pointer; }
 .tbl.price td { vertical-align: middle; }
 .tbl.price .item .unit { color: var(--text-3); font-size: 11px; margin-left: 6px; font-weight: 400; }
 .tbl.price .item { font-weight: 600; }
+#tbl-cost td:first-child { white-space: normal; min-width: 100px; }
 .tbl.price tr.row { cursor: pointer; }
 .tbl.price tr.row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .tbl.price tr.sel td { background: var(--accent-soft); }
@@ -257,6 +258,7 @@ h3.sub small { font-weight: 500; color: var(--text-3); margin-left: 4px; }
 .chart .usual-label { fill: var(--text-secondary); font-size: 11px; }
 .chart .usual-zone { fill: var(--surface-2); }
 .chart .pt { fill: var(--accent); stroke: var(--surface-1); stroke-width: 2; }
+.chart .pt.part { fill: var(--text-3); }
 .chart .pt.live { fill: var(--surface-1); stroke: var(--accent); stroke-width: 2.5; }
 .chart .cross { stroke: var(--axis); stroke-width: 1; }
 .chart .pick { fill: var(--accent); stroke: var(--surface-1); stroke-width: 2; pointer-events: none; }
@@ -264,6 +266,7 @@ h3.sub small { font-weight: 500; color: var(--text-3); margin-left: 4px; }
 .legend .lg i { width: 18px; height: 10px; border-radius: 0; background: none; position: relative; }
 .legend .lg i.line::before, .legend .lg i.line-pt::before { content: ""; position: absolute; left: 0; right: 0; top: 4px; height: 2px; background: var(--accent); border-radius: 1px; }
 .legend .lg i.line-pt::after { content: ""; position: absolute; left: 5px; top: 1px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.legend .lg i.part::before { content: ""; position: absolute; left: 5px; top: 1px; width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); }
 .legend .lg i.band { background: var(--accent); opacity: 0.22; border-radius: 2px; }
 .legend .lg i.usual::before { content: ""; position: absolute; left: 0; right: 0; top: 4px; border-top: 2px dashed var(--text-3); }
 .legend .lg i.live::before { content: ""; position: absolute; left: 4px; top: 0; width: 7px; height: 7px; border-radius: 50%; border: 2px solid var(--accent); background: var(--surface-1); }

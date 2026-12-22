@@ -322,17 +322,33 @@ def legacy_lines(conn: sqlite3.Connection, store: chain.Store, deliver: str, lin
     return out
 
 
+def _total(lines: list[tuple[str, float | None, float | None]]) -> tuple[int | None, list[str]]:
+    """(품목, 수량, 원/kg) → (경매가를 아는 품목의 합계, 경매가가 없어 뺀 품목). 아는 품목이 하나도 없으면 합계는 None."""
+    buy = [(i, q, p) for i, q, p in lines if q and q > 0]
+    miss = [i for i, _, p in buy if p is None]
+    if buy and len(miss) == len(buy):
+        return None, miss
+    return round(sum(q * p for _, q, p in buy if p is not None)), miss
+
+
+def _fill_totals(conn: sqlite3.Connection) -> None:
+    """경매가 없는 품목이 하나라도 있으면 합계를 비워 두던 때의 기록을 아는 품목의 합계로 채운다."""
+    for table, lines, fk, qty in (("proposals", "proposal_lines", "proposal_id", "COALESCE(l.final, l.suggested)"),
+                                  ("orders", "order_lines", "order_id", "l.qty")):
+        conn.execute(f"UPDATE {table} SET total = (SELECT ROUND(SUM({qty} * l.unit_price)) FROM {lines} l "
+                     f"WHERE l.{fk} = {table}.id AND {qty} > 0 AND l.unit_price IS NOT NULL) WHERE total IS NULL")
+
+
 def _place(conn: sqlite3.Connection, store: str, day: str, source: str, pid: int | None, now: int,
            lines: list[dict]) -> tuple[int, float | None]:
-    total = sum(l["qty"] * l["unit_price"] for l in lines if l["unit_price"] is not None and l["qty"] > 0)
-    known = all(l["unit_price"] is not None for l in lines if l["qty"] > 0)
+    total, _ = _total([(l["item"], l["qty"], l["unit_price"]) for l in lines])
     cur = conn.execute(
         "INSERT INTO orders (store, order_day, deliver_day, source, proposal_id, placed_at, total) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (store, day, shift_day(day, 1), source, pid, now, round(total) if known else None))
+        (store, day, shift_day(day, 1), source, pid, now, total))
     oid = cur.lastrowid
     conn.executemany("INSERT INTO order_lines (order_id, item, qty, unit_price) VALUES (?, ?, ?, ?)",
                      [(oid, l["item"], l["qty"], l["unit_price"]) for l in lines if l["qty"] > 0])
-    return oid, (round(total) if known else None)
+    return oid, total
 
 
 # ---- 시작·제안·마감 ------------------------------------------------------------------
@@ -401,14 +417,13 @@ def propose(conn: sqlite3.Connection, now: int, pr: dict) -> int:
         if conn.execute("SELECT 1 FROM proposals WHERE store = ? AND order_day = ?", (st.id, today)).fetchone():
             continue
         lines = plan(conn, st, today, pr)
-        known = all(l["unit_price"] is not None for l in lines if l["suggested"] > 0)
-        total = sum(l["suggested"] * l["unit_price"] for l in lines if l["unit_price"] is not None)
+        total, miss = _total([(l["item"], l["suggested"], l["unit_price"]) for l in lines])
         with tx(conn):
             cur = conn.execute(
                 "INSERT INTO proposals (store, order_day, deliver_day, created_at, deadline_at, status, revision, price_base, "
                 "champion, total) VALUES (?, ?, ?, ?, ?, 'pending', 1, ?, ?, ?)",
                 (st.id, today, shift_day(today, 1), now, _at(today, DEADLINE_HOUR), pr.get("forecast_base"),
-                 pr.get("champion"), round(total) if known else None))
+                 pr.get("champion"), total))
             pid = cur.lastrowid
             conn.executemany(
                 "INSERT INTO proposal_lines (proposal_id, item, on_hand, projected, need, safety, extra, suggested, final, pack, "
@@ -419,7 +434,7 @@ def propose(conn: sqlite3.Connection, now: int, pr: dict) -> int:
             audit(conn, now, SYSTEM, "propose", f"P{pid}", {
                 "store": st.name, "order_day": today, "deliver_day": shift_day(today, 1),
                 "lines": {l["item"]: l["suggested"] for l in lines if l["suggested"] > 0},
-                "total": round(total) if known else None, "price_signal": sigs, "champion": pr.get("champion_label")})
+                "total": total, "unpriced": miss, "price_signal": sigs, "champion": pr.get("champion_label")})
         made += 1
     return made
 
@@ -557,6 +572,8 @@ def run(conn: sqlite3.Connection, now: int) -> str:
     now = int(now)
     started = ensure_started(conn, now)
     today = kst_day(now)
+    with tx(conn):
+        _fill_totals(conn)
     exp, leg = close_deadlines(conn, now)
     with tx(conn):
         got = receive(conn, today)
@@ -597,7 +614,8 @@ def _proposal(conn: sqlite3.Connection, p: sqlite3.Row) -> dict:
     return {"id": p["id"], "store": p["store"], "order_day": p["order_day"], "deliver_day": p["deliver_day"],
             "created_at": p["created_at"], "deadline_at": p["deadline_at"], "status": p["status"], "revision": p["revision"],
             "price_base": p["price_base"], "champion": p["champion"], "decided_at": p["decided_at"],
-            "decided_by": p["decided_by"], "note": p["note"], "total": p["total"], "fallback": fb, "lines": lines}
+            "decided_by": p["decided_by"], "note": p["note"], "total": p["total"], "fallback": fb, "lines": lines,
+            "unpriced": _total([(l["item"], l["final"] if l["final"] is not None else l["suggested"], l["unit_price"]) for l in lines])[1]}
 
 
 def _detail_text(action: str, d: dict) -> str:
@@ -613,6 +631,7 @@ def _detail_text(action: str, d: dict) -> str:
         n = len(d.get("lines") or {})
         sig = f" · 가격 신호 {', '.join(d['price_signal'])}" if d.get("price_signal") else ""
         tot = f" · {d['total']:,}원" if d.get("total") is not None else ""
+        tot += f"({'·'.join(d['unpriced'])} 제외)" if tot and d.get("unpriced") else ""
         return f"{st} {d.get('deliver_day', '')} 받을 {n}품목{tot}{sig}"
     if action in ("approve", "edit"):
         ch = d.get("changes") or []

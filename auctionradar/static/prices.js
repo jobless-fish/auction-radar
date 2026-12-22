@@ -4,7 +4,7 @@
   "use strict";
   const { $, hm, mdhm, n, el, table, withTip, svg, renderStatus, kpi, start,
     won, pct, md, wd, changeEl, niceRange, frame, yAxis, noneText, legend, hover,
-    per, SRC, usualLine, trendChart } = window.AR;
+    per, srcText, trendLegend, usualLine, trendChart } = window.AR;
 
   const LEVEL = {
     spike_up: ["spike-up", "▲ 급등"], up: ["up", "▲ 상승"], flat: ["flat", "– 보합"], down: ["down", "▼ 하락"],
@@ -210,17 +210,17 @@
     flowChart($("chart-flow"), it, d.method.bucket_min);
     table($("tbl-flow"), ["시각", { t: "평균", num: 1 }, { t: "가운데 50%", num: 1 }, { t: "낙찰", num: 1 }],
       it.flow.map((b) => [hm(b.t), won(b.p), `${won(b.lo)}~${won(b.hi)}`, n(b.n)]), "오늘 낙찰 없음");
-    legend($("legend-trend"), [["line-pt", "하루 평균"], ["live", "오늘(잠정)"], ["zone", "평소 계산 구간"], ["usual", "평소"]]);
+    legend($("legend-trend"), trendLegend(it));
     trendChart($("chart-trend"), it);
     table($("tbl-trend"), ["날짜", { t: "평균", num: 1 }, "출처", { t: "건·행", num: 1 }],
-      it.series.slice().reverse().map((p) => [`${p.d} (${wd(p.d)})`, won(p.p), SRC[p.src] || p.src, n(p.n)]), "아직 모은 날이 없습니다");
+      it.series.slice().reverse().map((p) => [`${p.d} (${wd(p.d)})`, won(p.p), srcText(p), n(p.n)]), "아직 모은 날이 없습니다");
     table($("tbl-markets"), ["시장", { t: "평균", num: 1 }, { t: "오늘 평균 대비", num: 1 }, { t: "낙찰", num: 1 }, { t: "물량 비중", num: 1, cls: "hide-sm" }],
       it.markets.map((mk) => [mk.name, won(mk.p), changeEl(t && t.price ? mk.p / t.price - 1 : null), n(mk.n),
         mk.share === null ? "-" : `${(mk.share * 100).toFixed(1)}%`]), "오늘 낙찰 없음");
     const c = it.check;
     $("d-check").textContent = c
       ? `같은 날 두 출처 대조 (${md(c.day)}): 낙찰 원본 집계 ${won(c.rt)} · 정산정보 ${won(c.settle)} → 차이 ${pct(c.diff)}. 차이가 크면 단위·가격 해석을 다시 봐야 합니다.`
-      : "같은 날 낙찰 원본과 정산정보를 견줄 날이 아직 없습니다(가격 해석 확인용).";
+      : "낙찰 원본과 정산정보가 같은 날 모두 다 모인 적이 아직 없어 견주지 않았습니다(가격 해석 확인용).";
   }
 
   function renderFoot(d) {

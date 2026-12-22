@@ -53,7 +53,8 @@
     const rUsual = weightedRatio(menus, "usual");
     const alerts = menus.filter((m) => m.alert).length;
     const totals = cur.map((p) => p.total);
-    const known = totals.every((t) => t !== null && t !== undefined);
+    const known = totals.some((t) => t !== null && t !== undefined);
+    const unpriced = [...new Set(cur.flatMap((p) => p.unpriced || []))];
     const sum = totals.reduce((a, t) => a + (t || 0), 0);
     const day = cur[0]?.order_day;
     box.replaceChildren(
@@ -61,7 +62,7 @@
         d.next_deadline ? `마감 ${hm(d.next_deadline)} (${until(d.next_deadline, now)})` : (cur.length ? "오늘 제안은 모두 처리됨" : "아직 제안 없음 · 13시에 냄"),
         d.pending ? "warn" : undefined),
       kpi("이번 제안 금액", cur.length && known ? won(sum) : "-", cur.length && known ? "원" : "",
-        cur.length ? `${dayWd(day)} 주문 · 매장 ${cur.length}곳${known ? "" : " · 경매가 없어 금액 모름"}` : "제안이 나오면 보입니다"),
+        cur.length ? `${md(day)} 주문 · 매장 ${cur.length}곳${!known ? " · 경매가 없어 금액 모름" : unpriced.length ? ` · 시세 없는 ${unpriced.length}품목 뺌` : ""}` : "제안이 나오면 보입니다"),
       kpi("메뉴 원가율", rNow === null ? "-" : pp(rNow).replace("%", ""), rNow === null ? "" : "%",
         rNow === null ? "경매가가 들어오면 계산" : `평소 ${pp(rUsual)} · ${ppd(rUsual, rNow)}${alerts ? ` · 경고 ${alerts}개` : ""}`,
         alerts ? "warn" : undefined),
@@ -127,6 +128,7 @@
     const items = (k, v) => { const s = el("span", "pm"); s.append(document.createTextNode(`${k} `), el("strong", "", v)); return s; };
     meta.append(statusTag(p.status));
     const totalEl = items("금액", p.total === null || p.total === undefined ? "모름(경매가 없음)" : `${won(p.total)}원`);
+    if (p.total !== null && p.unpriced && p.unpriced.length) totalEl.append(document.createTextNode(` (경매가 없는 ${p.unpriced.join("·")} 제외)`));
     meta.append(totalEl);
     if (pending) meta.append(items("마감", `${hm(p.deadline_at)} (${until(p.deadline_at, now)})`));
     meta.append(items("경매가 기준일", p.price_base ? dayWd(p.price_base) : "없음"));
@@ -141,12 +143,12 @@
       { t: "품목" }, { t: "지금 재고", num: true }, { t: "받는 날 남을", num: true }, { t: "쓸 양 + 안전", num: true },
       { t: "제안", num: true }, { t: editable ? "승인할 양" : "주문된 양", num: true }, { t: "원/kg", num: true }, { t: "금액", num: true },
     ];
-    const priced = p.lines.every((l) => l.unit_price !== null && l.unit_price !== undefined);
+    const priced = p.lines.some((l) => l.unit_price !== null && l.unit_price !== undefined);
     const qtyOf = (l) => Number(state.edits[l.item] ?? l.suggested);
     // 수량을 고치면 그 줄의 금액과 전체 금액을 바로 다시 센다(보내기 전 확인용)
     const retotal = () => {
       if (!editable || !priced) return;
-      const sum = p.lines.reduce((a, l) => a + (Number.isFinite(qtyOf(l)) ? qtyOf(l) : 0) * l.unit_price, 0);
+      const sum = p.lines.reduce((a, l) => a + (Number.isFinite(qtyOf(l)) ? qtyOf(l) : 0) * (l.unit_price || 0), 0);
       const strong = totalEl.querySelector("strong");
       strong.textContent = edited(p).length && p.total !== null && p.total !== undefined
         ? `${won(sum)}원 (제안 ${won(p.total)}원)` : `${won(sum)}원`;
@@ -315,20 +317,26 @@
     const menus = c.menus || [];
     if (!menus.find((m) => m.id === state.menu)) state.menu = (menus.find((m) => m.alert) || menus[0] || {}).id || null;
     const tbl = $("tbl-cost");
-    const heads = [{ t: "메뉴" }, { t: "판매가", num: true }, { t: "원가 평소→오늘", num: true }, { t: "원가율", num: true },
+    const heads = [{ t: "메뉴" }, { t: "원가 평소→오늘", num: true }, { t: "원가율", num: true },
       { t: "다음 거래일", num: true }, { t: "7일 영향", num: true }, { t: "가장 큰 원인" }];
+    const cause = (dr) => {
+      const s = el("span", "", dr.item);
+      s.append(el("span", "why", `${signed(dr.delta)}원`));
+      return s;
+    };
     const rows = menus.map((m) => {
       const name = el("span", "item");
       name.append(document.createTextNode(m.name));
       if (m.alert) name.append(el("span", "sig up", "원가 경고"));
-      if (m.missing && m.missing.length) name.append(el("span", "why", `경매가 없는 품목 ${m.missing.join("·")}은 빼고 계산`));
-      if (m.now === null) return [name, won(m.price), "-", "-", "-", "-", "-"];
+      name.append(el("span", "why", `판매가 ${won(m.price)}원`));
+      if (m.missing && m.missing.length) name.append(el("span", "why", `${m.missing.join("·")} 빼고 계산(경매가 없음)`));
+      if (m.now === null) return [name, "-", "-", "-", "-", "-"];
       const ratio = el("span");
       ratio.append(document.createTextNode(`${pp(m.ratio_usual)} → `), el("strong", "", pp(m.ratio_now)), el("span", "why", ppd(m.ratio_usual, m.ratio_now)));
       const dr = m.drivers[0];
-      return [name, won(m.price), `${won(m.usual)} → ${won(m.now)}`, ratio, pp(m.ratio_next),
+      return [name, `${won(m.usual)} → ${won(m.now)}`, ratio, pp(m.ratio_next),
         m.impact7 === null || m.impact7 === undefined ? "-" : `${signed(m.impact7)}원`,
-        dr ? `${dr.item} ${signed(dr.delta)}원` : "-"];
+        dr ? cause(dr) : "-"];
     });
     table(tbl, heads, rows, "경매가가 아직 없어 원가를 계산하지 못했습니다(레시피·판매는 가상 그대로).");
     [...tbl.querySelectorAll("tbody tr")].forEach((tr, i) => {

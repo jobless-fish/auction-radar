@@ -484,6 +484,20 @@ def insert_trades(conn: sqlite3.Connection, items: list[dict], now: int, via: st
     return conn.total_changes - before
 
 
+def replace_settlements(conn: sqlite3.Connection, day: str, market: str, items: list[dict], now: int) -> int:
+    """그날 그 시장의 정산을 새로 받은 전체로 맞춘다. 정산 한 행은 묶음 합계라, 늦게 채워지면 값이 바뀐 새 행이 온다.
+    그때 옛 행을 남기면 물량이 겹쳐 세어진다. 새로 들어간 행 수를 돌려준다. 빈 응답이면 있던 행을 그대로 둔다."""
+    if not items:
+        return 0
+    keep = {row_hash(it) for it in items}
+    old = {r[0] for r in conn.execute("SELECT row_hash FROM settlements WHERE trd_date = ? AND market_cd = ?", (day, market))}
+    gone = old - keep
+    if gone:
+        conn.executemany("DELETE FROM settlements WHERE row_hash = ?", [(x,) for x in gone])
+        conn.execute("DELETE FROM rollup_state WHERE trd_date = ? AND src = 'settle'", (day,))  # 행 수가 같아도 다시 모으게
+    return insert_settlements(conn, items, now)
+
+
 def insert_settlements(conn: sqlite3.Connection, items: list[dict], now: int) -> int:
     if not items:
         return 0

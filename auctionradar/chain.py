@@ -231,7 +231,8 @@ def menu_costs(pr: dict) -> dict:
             "alert": bool(known and (now_c - usual_c) / m.price >= COST_ALERT),
             "drivers": drivers[:4],
         })
-    # 원가율 추이: 그날까지 마지막으로 알려진 값으로 채운다. 레시피 품목 값이 다 있는 날만
+    # 원가율 추이: 그날까지 마지막으로 알려진 값으로 채운다. 경매가가 한 번도 없던 품목은 원가처럼 빼고,
+    # 나머지 품목 값이 다 있는 날만
     series = {i: dict((d, p) for d, p in (items.get(i) or {}).get("series", [])) for i in USED}
     days = sorted({d for s in series.values() for d in s})[-TREND:]
     trend: dict[str, list] = {m.id: [] for m in MENUS}
@@ -244,7 +245,8 @@ def menu_costs(pr: dict) -> dict:
         if d not in days:
             continue
         for m in MENUS:
-            if all(i in last for i in m.recipe):
+            known = [i for i in m.recipe if series[i]]
+            if known and all(i in last for i in known):
                 c, _ = _cost(m, lambda i: last.get(i))
                 trend[m.id].append([d, round(c / m.price, 4)])
     return {"menus": menus, "trend": trend, "days": days}

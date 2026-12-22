@@ -40,6 +40,9 @@ def test_item_key_groups_watch_items_and_others():
     assert item_key("고추", "청양") == ("w:청양고추", "청양고추", True)
     assert item_key("고추", "꽈리") == ("g:고추", "고추", False)
     assert item_key("버섯", "새송이") == ("w:새송이", "새송이", True)
+    assert item_key("새송이버섯", "새송이버섯(일반)") == ("w:새송이", "새송이", True)  # 실제 자료의 이름
+    assert item_key("풋고추", "청양") == ("w:청양고추", "청양고추", True)
+    assert item_key("풋고추", "오이맛고추") == ("g:풋고추", "풋고추", False)
     assert item_key("사과", "부사") == ("g:사과", "사과", False)
     assert item_key("", "") is None
 
@@ -179,3 +182,54 @@ def test_purge_keeps_rollup_within_settle_retention(conn, settings, clock):
     out = Collector(conn, None, settings, clock).purge()
     assert out["daily_items"] == 1
     assert conn.execute("SELECT COUNT(*) FROM daily_items").fetchone()[0] == 1
+
+
+# ---- 덜 모인 날 ----------------------------------------------------------------
+def put(conn, day, src, price, n, m="배추", s="배추"):
+    conn.execute("INSERT OR REPLACE INTO daily_items VALUES (?, ?, '채소류', ?, ?, 'kg', ?, ?, ?)", (day, src, m, s, price * n * 10.0, n * 10.0, n))
+
+
+def uneven(conn):
+    """평일 정산 3만 행. 14일은 절반만, 15일은 정산이 비고 낙찰 원본만, 11일은 낙찰 원본이 6%만(정산은 다 참)."""
+    for d in ("2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11"):
+        put(conn, d, "settle", 500, 30000)
+    put(conn, "2026-12-12", "settle", 520, 17000)  # 토요일은 원래 적다
+    put(conn, "2026-12-11", "rt", 900, 6000)
+    put(conn, "2026-12-14", "settle", 480, 15000)
+    put(conn, "2026-12-14", "rt", 900, 6000)
+    put(conn, "2026-12-15", "rt", 450, 100000)
+    put(conn, "2026-12-16", "rt", 440, 98000)
+    conn.commit()
+
+
+def test_partial_days_pick_the_fuller_source(conn):
+    uneven(conn)
+    h = prices.load_history(conn, "2026-12-01", "2026-12-16")
+    per = h.cells["w:배추"]["kg"]
+    assert h.value("2026-12-11", per["2026-12-11"])[:2] == (500, "settle")
+    assert h.value("2026-12-14", per["2026-12-14"])[:2] == (480, "settle")  # 둘 다 덜 모였으면 더 모인 쪽
+    assert h.share("2026-12-14", "settle") == 0.5 and h.share("2026-12-14", "rt") < 0.1
+    assert not h.full_day("2026-12-14") and h.usable("2026-12-14")
+    assert h.full_day("2026-12-12")  # 토요일은 평일의 절반으로 견준다
+    assert h.value("2026-12-15", per["2026-12-15"])[:2] == (450, "rt")
+    # 정산이 덜 찼는데 낙찰 원본이 다 모였으면 낙찰 원본을 쓴다
+    put(conn, "2026-12-15", "settle", 700, 14000)
+    h = prices.load_history(conn, "2026-12-01", "2026-12-16")
+    assert h.value("2026-12-15", h.cells["w:배추"]["kg"]["2026-12-15"])[:2] == (450, "rt")
+
+
+def test_barely_collected_day_gives_no_value(conn):
+    uneven(conn)
+    conn.execute("DELETE FROM daily_items WHERE trd_date = '2026-12-14' AND src = 'settle'")
+    h = prices.load_history(conn, "2026-12-01", "2026-12-16")
+    assert h.value("2026-12-14", h.cells["w:배추"]["kg"]["2026-12-14"]) is None and not h.usable("2026-12-14")
+    cab = next(i for i in snapshot(conn, NOW)["items"] if i["key"] == "w:배추")
+    assert "2026-12-14" not in [x["d"] for x in cab["series"]]
+
+
+def test_snapshot_marks_partial_days_and_checks_only_full_ones(conn):
+    uneven(conn)
+    cab = next(i for i in snapshot(conn, NOW)["items"] if i["key"] == "w:배추")
+    by = {x["d"]: x for x in cab["series"]}
+    assert by["2026-12-14"]["cov"] == 0.5 and "cov" not in by["2026-12-11"] and "cov" not in by["2026-12-12"]
+    assert cab["check"] is None  # 6%만 모인 낙찰 원본과는 견주지 않는다

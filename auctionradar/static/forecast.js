@@ -8,7 +8,7 @@
   const MODELS = ["naive", "mean7", "ridge"];
   const SLOT = { naive: "m1", mean7: "m2", ridge: "m3" }; // 범주 색 1·2·3번. 모델마다 늘 같은 색
   const FLAT = 0.02; // 예측 변화가 ±2% 안이면 '비슷'
-  const KIND = { promote: ["ok", "교체"], reject: ["down", "관문 탈락"], skip: ["warn", "건너뜀"], start: ["ok", "시작"] };
+  const KIND = { promote: ["ok", "교체"], reject: ["down", "관문 탈락"], skip: ["warn", "건너뜀"], void: ["warn", "채점 제외"], start: ["ok", "시작"] };
   const ALARM = { stale: "자료 끊김", volume: "거래량 급감", rt_settle: "출처 차이", drift: "분포 변화", error_up: "오차 증가", coverage: "구간 적중 낮음" };
   let group = "watch";
   let selected = null;
@@ -71,7 +71,7 @@
       kpi("다음 거래일 예측", d.base ? n(nx.length) : "-", d.base ? "품목" : "",
         d.base ? `기준일 ${dayWd(d.base)} 값으로 · ${hm(made)}에 냄` : "아직 예측 없음 · 12시 이후 냄"),
       kpi(d.counts.targets ? `챔피언 오차 (최근 ${d.counts.targets}채점일)` : "챔피언 오차 (최근 28채점일)", champ && champ.m28.mape !== null ? rate(champ.m28.mape).replace("%", "") : "-", champ && champ.m28.mape !== null ? "%" : "",
-        champ && champ.m28.n ? `${n(champ.m28.n)}건 · 최근 ${d.method.short}일 ${rate(champ.m7.mape)} · 어제 값 ${rate(naive.m28.mape)}` : "채점한 예측이 아직 없음"),
+        champ && champ.m28.n ? `${d.counts.targets < 5 ? "며칠 안 돼 아직 참고용 · " : ""}${n(champ.m28.n)}건 · 최근 ${d.method.short}일 ${rate(champ.m7.mape)} · 어제 값 ${rate(naive.m28.mape)}` : "채점한 예측이 아직 없음"),
       kpi("기준선 대비 오차", skillVal, skillUnit, skillSub),
       kpi("경보", n(active.length), "건", active.length ? active.map((a) => ALARM[a.kind] || a.kind).join(", ") : "없음", active.length ? "warn" : ""),
     );

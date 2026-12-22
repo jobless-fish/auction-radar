@@ -12,11 +12,15 @@ import sqlite3
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from statistics import median
 
-from . import db
+from . import db, prices
 from .api import CODE_KINDS, ApiError, KatClient, realtime_params, settle_params
 from .config import Settings
 from .timeutil import kst_day, shift_day
+
+
+SETTLE_RECHECK_S = 11 * 3600  # 덜 찬 정산을 다시 볼 간격(약 반나절)
 
 
 @dataclass
@@ -198,17 +202,40 @@ class Collector:
             if done is not None:
                 return SettleResult(day, market, done[0], 0, skipped=True)
         now = int(self._now())
-        total = new = 0
+        total = 0
+        items: list[dict] = []
         for page in self.client.iter_pages("settle", settle_params(day, market), num_rows=self.s.page_size):
             total = page.total
-            new += db.insert_settlements(self.conn, page.items, now)
+            items.extend(page.items)
+        new = db.replace_settlements(self.conn, day, market, items, now)  # 끝까지 받은 뒤 한꺼번에 맞춘다
         self.conn.execute(
             "INSERT INTO settle_state (trd_date, market_cd, total, fetched_at) VALUES (?, ?, ?, ?) "
-            "ON CONFLICT (trd_date, market_cd) DO UPDATE SET total = excluded.total, fetched_at = excluded.fetched_at",
+            "ON CONFLICT (trd_date, market_cd) DO UPDATE SET fetched_at = excluded.fetched_at, "
+            "total = CASE WHEN excluded.total > 0 THEN excluded.total ELSE settle_state.total END",
             (day, market, total, now),
         )
         self.conn.commit()
         return SettleResult(day, market, total, new)
+
+    def recheck_settle(self, *, end_day: str, days: int, limit: int) -> list[SettleResult]:
+        """이미 받았지만 덜 찬 (날짜, 시장)을 다시 받는다. 정산은 며칠에 걸쳐 채워지므로, 한 번 받았다고 끝내지 않는다.
+        덜 참 = 그 시장의 평소(같은 요일 무리 중앙값, 0인 날은 빼고)의 70% 미만. 같은 쌍은 반나절에 한 번만 본다."""
+        now = int(self._now())
+        rows = self.conn.execute("SELECT trd_date, market_cd, total, fetched_at FROM settle_state").fetchall()
+        usual: dict[tuple[str, int], list[int]] = {}
+        for r in rows:
+            if r["total"] > 0:
+                usual.setdefault((r["market_cd"], prices.day_kind(r["trd_date"])), []).append(r["total"])
+        start = shift_day(end_day, -(days - 1))
+        due = []
+        for r in rows:
+            ref = usual.get((r["market_cd"], prices.day_kind(r["trd_date"])))
+            if (start <= r["trd_date"] <= end_day and now - r["fetched_at"] >= SETTLE_RECHECK_S
+                    and ref and r["total"] < median(ref) * prices.FULL_SHARE):
+                due.append((r["trd_date"], r["market_cd"]))
+        due.sort(key=lambda x: x[1])
+        due.sort(key=lambda x: x[0], reverse=True)  # 가까운 날부터
+        return [self.settle_day(d, m) for d, m in due[:limit]]
 
     def backfill_settle(
         self, days: int, *, end_day: str | None = None, markets: list[str] | None = None, limit: int | None = None

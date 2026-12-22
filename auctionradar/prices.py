@@ -7,6 +7,9 @@
 - kg으로 바꿀 수 없는 단위(개·단·속 등)는 그 단위 그대로(원/개) 따로 모은다. 품목마다 가장 많이 쓰인 단위 하나로만 비교한다.
 - 이상값: 같은 날·같은 품목·같은 단위에서 단가 중앙값의 5배를 넘거나 1/5에 못 미치는 행은 뺀다(입력 실수 등). 뺀 수는 센다.
 - 지난 날은 정산정보를 먼저 쓰고(확정 값), 없으면 낙찰 원본 집계를 쓴다. 오늘은 낙찰 원본으로 계산한 잠정 값이다.
+- 정산은 며칠에 걸쳐 채워지고 낙찰 수집도 끊길 수 있다. 출처마다 그날 행 수를 평소(같은 요일 무리의 75% 지점)와 견줘
+  70%가 안 되면 '덜 모인 날'이다. 정산이 덜 모였고 낙찰 원본이 다 모였으면 낙찰 원본을 쓴다. 둘 다 덜 모였으면 더 모인 쪽을 쓰되
+  표시를 남기고, 예측의 기준일·정답으로는 쓰지 않는다. 30%도 안 모인 출처는 값을 내지 않는다.
 - 낙찰가가 포장 하나 값이라는 가정 등은 실데이터가 들어오면 "같은 날 정산과 낙찰 집계 대조"(check)로 확인한다.
 
 지난 날 집계(daily_items)는 수집기의 '시세 집계' 작업이 원본 행 수가 바뀐 날만 다시 만든다.
@@ -19,29 +22,30 @@ import math
 import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass, field
+from datetime import date
 from functools import lru_cache
 from statistics import median
 
 from .timeutil import kst_day, shift_day
 
-# 관심 품목: 가상 식당 체인의 핵심 식자재(목록은 가상). (보일 이름, 품목(중분류) 이름, 품종(소분류)에 들어 있어야 할 말들)
-# 품종 조건이 없으면 그 품목 전체. 실데이터의 이름 붙임을 확인하기 전이라 잠정 묶음이다(README 참고).
-WATCH: tuple[tuple[str, str, tuple[str, ...]], ...] = (
-    ("배추", "배추", ()),
-    ("무", "무", ()),
-    ("양파", "양파", ()),
-    ("대파", "파", ("대파",)),
-    ("마늘", "마늘", ()),
-    ("감자", "감자", ()),
-    ("당근", "당근", ()),
-    ("애호박", "호박", ("애호박",)),
-    ("오이", "오이", ()),
-    ("양배추", "양배추", ()),
-    ("청양고추", "고추", ("청양",)),
-    ("상추", "상추", ()),
-    ("깻잎", "깻잎", ()),
-    ("시금치", "시금치", ()),
-    ("새송이", "새송이", ()),
+# 관심 품목: 가상 식당 체인의 핵심 식자재(목록은 가상). (보일 이름, 품목(중분류) 이름들, 품종(소분류)에 들어 있어야 할 말들)
+# 품종 조건이 없으면 그 품목 전체.
+WATCH: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
+    ("배추", ("배추",), ()),
+    ("무", ("무",), ()),
+    ("양파", ("양파",), ()),
+    ("대파", ("파",), ("대파",)),
+    ("마늘", ("마늘",), ()),
+    ("감자", ("감자",), ()),
+    ("당근", ("당근",), ()),
+    ("애호박", ("호박",), ("애호박",)),
+    ("오이", ("오이",), ()),
+    ("양배추", ("양배추",), ()),
+    ("청양고추", ("풋고추", "고추"), ("청양",)),
+    ("상추", ("상추",), ()),
+    ("깻잎", ("깻잎",), ()),
+    ("시금치", ("시금치",), ()),
+    ("새송이", ("새송이버섯", "새송이"), ()),
 )
 
 ROLLUP_DAYS = 100  # 집계를 다시 볼 기간(달력 일). 정산 채우기(90일)와 예측 학습 기간을 덮는다
@@ -58,6 +62,11 @@ OUTLIER = 5.0
 FLOW_BUCKET_S = 900  # 오늘 흐름: 15분 단위
 TOP_OTHER = 15  # 관심 품목 밖에서 많이 거래된 품목 수
 TOP_MARKETS = 8
+FULL_SHARE = 0.70  # 그날 행 수가 평소의 이만큼은 돼야 '다 모인 날'
+USABLE_SHARE = 0.30  # 이만큼도 안 모인 출처는 값을 내지 않는다
+COVER_MIN_ROWS = 1000  # 평소 행 수가 이보다 적으면 모인 정도를 따지지 않는다
+COVER_SIDE_DAYS = 30  # 평소 행 수는 읽는 기간의 앞뒤 이만큼까지 보고 잰다
+WEEKEND_SHARE = 0.5  # 토·일 자료가 3일이 안 될 때 평일의 이만큼을 평소로 본다
 NEXT_DAY_SHARE = 0.10  # 가장 새 거래일 낙찰이 그 전날의 10%도 안 되면(막 시작) 그 전날을 보여 준다
 
 
@@ -199,7 +208,7 @@ def rollup(conn: sqlite3.Connection, now: float) -> str:
 def item_key(m: str, s: str) -> tuple[str, str, bool] | None:
     """(키, 보일 이름, 관심 품목인지). 관심 품목이 아니면 품목(중분류) 이름으로 묶는다."""
     for label, mm, subs in WATCH:
-        if m == mm and (not subs or any(x in s for x in subs)):
+        if m in mm and (not subs or any(x in s for x in subs)):
             return f"w:{label}", label, True
         if subs and (m == label or s == label):  # 품목 이름이 바로 '대파'처럼 오는 경우
             return f"w:{label}", label, True
@@ -219,12 +228,64 @@ class History:
     labels: dict[str, tuple[str, bool]] = field(default_factory=dict)
     groups: dict[str, str] = field(default_factory=dict)
     days: list[str] = field(default_factory=list)
+    cover: dict[tuple[str, str], float] = field(default_factory=dict)  # (날짜, 출처) → 평소 대비 모인 비율
+    srcs: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))  # 날짜 → 자료가 있는 출처
+
+    def share(self, day: str, src: str) -> float:
+        """그날 그 출처가 평소의 몇 배로 모였는지. 잴 수 없으면 1(다 모인 것으로 본다)."""
+        return self.cover.get((day, src), 1.0)
+
+    def full(self, day: str, src: str) -> bool:
+        return self.share(day, src) >= FULL_SHARE
+
+    def full_day(self, day: str) -> bool:
+        """어느 한 출처라도 다 모인 날. 예측의 기준일·정답은 이런 날만 쓴다."""
+        return any(self.full(day, s) for s in self.srcs.get(day, ()))
+
+    def usable(self, day: str) -> bool:
+        return any(self.share(day, s) >= USABLE_SHARE for s in self.srcs.get(day, ()))
+
+    def value(self, day: str, cells: dict) -> tuple[float, str, int] | None:
+        """그날 값: 다 모인 정산 → 다 모인 낙찰 원본 → 더 모인 쪽. (원/단위, 출처, 행 수)"""
+        use = [s for s in ("settle", "rt") if s in cells and self.share(day, s) >= USABLE_SHARE]
+        use.sort(key=lambda s: (not self.full(day, s), 0 if self.full(day, s) else -self.share(day, s)))  # 같으면 정산 먼저
+        for src in use:
+            a, b, n = cells[src]
+            p = _wavg(a, b)
+            if p is not None:
+                return p, src, n
+        return None
+
+
+def day_kind(day: str) -> int:
+    """평일 0, 토 1, 일 2: 토·일은 평일보다 거래가 적어 따로 견준다."""
+    return max(0, date.fromisoformat(day).weekday() - 4)
+
+
+def coverage(counts: dict[tuple[str, str], int]) -> dict[tuple[str, str], float]:
+    """(날짜, 출처)별 행 수 → 평소 대비 비율. 평소를 잴 수 없는 날은 넣지 않는다."""
+    groups: dict[tuple[str, int], list[int]] = defaultdict(list)
+    for (day, src), n in counts.items():
+        if n > 0:
+            groups[(src, day_kind(day))].append(n)
+    ref = {k: _quantile(sorted(v), 0.75) for k, v in groups.items()}
+    out = {}
+    for (day, src), n in counts.items():
+        k = (src, day_kind(day))
+        r = ref.get(k)
+        if k[1] and len(groups[k]) < 3:
+            weekday = ref.get((src, 0))
+            r = weekday * WEEKEND_SHARE if weekday else None
+        if r and r >= COVER_MIN_ROWS:
+            out[(day, src)] = round(n / r, 4)
+    return out
 
 
 def load_history(conn: sqlite3.Connection, start: str, end: str) -> History:
     """daily_items에서 start ≤ 날짜 < end 를 품목 키로 묶어 읽는다."""
     h = History()
     seen: set[str] = set()
+    have = h.srcs
     for r in conn.execute(
         "SELECT trd_date, src, lclsf_nm, mclsf_nm, sclsf_nm, basis, amount, base, n FROM daily_items "
         "WHERE trd_date >= ? AND trd_date < ?", (start, end)):
@@ -239,18 +300,13 @@ def load_history(conn: sqlite3.Connection, start: str, end: str) -> History:
         cell[1] += r["base"]
         cell[2] += r["n"]
         seen.add(r["trd_date"])
+        have[r["trd_date"]].add(r["src"])
     h.days = sorted(seen)
+    # 낙찰 원본은 모은 날이 적을 수 있어, 읽는 기간 밖(오늘까지)도 함께 세어 평소 행 수를 잰다
+    h.cover = coverage({(r[0], r[1]): r[2] for r in conn.execute(
+        "SELECT trd_date, src, SUM(n) FROM daily_items WHERE trd_date >= ? AND trd_date <= ? GROUP BY trd_date, src",
+        (shift_day(start, -COVER_SIDE_DAYS), shift_day(end, COVER_SIDE_DAYS)))})
     return h
-
-
-def day_value(cells: dict) -> tuple[float, str, int] | None:
-    """그날 값: 정산이 있으면 정산(확정), 없으면 낙찰 원본 집계. (원/단위, 출처, 행 수)"""
-    src = "settle" if "settle" in cells else "rt" if "rt" in cells else None
-    if src is None:
-        return None
-    a, b, n = cells[src]
-    p = _wavg(a, b)
-    return (p, src, n) if p is not None else None
 
 
 def pick_basis(per_basis: dict, live: dict | None = None) -> str:
@@ -334,7 +390,7 @@ def snapshot(conn: sqlite3.Connection, now: int) -> dict:
     # 지난 날 집계
     h = load_history(conn, shift_day(anchor, -SNAPSHOT_DAYS), anchor)
     hist, labels, lclsf = h.cells, h.labels, h.groups
-    days = h.days[-SERIES_DAYS:]
+    days = [d for d in h.days if h.usable(d)][-SERIES_DAYS:]
     usual_days = days[-USUAL_DAYS:]
 
     live_by: dict = defaultdict(lambda: defaultdict(list))
@@ -357,10 +413,13 @@ def snapshot(conn: sqlite3.Connection, now: int) -> dict:
             cells = per_day.get(d)
             if not cells:
                 continue
-            v = day_value(cells)
+            v = h.value(d, cells)
             if v is not None:
-                series.append({"d": d, "p": _r(v[0]), "src": v[1], "n": v[2]})
-            if "settle" in cells and "rt" in cells and cells["rt"][2] >= MIN_TODAY_TRADES:
+                e = {"d": d, "p": _r(v[0]), "src": v[1], "n": v[2]}
+                if not h.full(d, v[1]):
+                    e["cov"] = round(h.share(d, v[1]), 2)  # 덜 모인 날: 평소의 몇 배가 모였는지
+                series.append(e)
+            if "settle" in cells and "rt" in cells and h.full(d, "settle") and h.full(d, "rt") and cells["rt"][2] >= MIN_TODAY_TRADES:
                 rp, sp = _wavg(*cells["rt"][:2]), _wavg(*cells["settle"][:2])
                 if rp and sp:
                     check = {"day": d, "rt": _r(rp), "settle": _r(sp), "diff": round(rp / sp - 1, 4)}
@@ -434,5 +493,5 @@ def snapshot(conn: sqlite3.Connection, now: int) -> dict:
         "items": items,
         "method": {"usual_days": USUAL_DAYS, "min_usual_days": MIN_USUAL_DAYS, "series_days": SERIES_DAYS,
                    "move": MOVE, "spike": SPIKE, "spike_z": SPIKE_Z, "min_trades": MIN_TODAY_TRADES,
-                   "outlier": OUTLIER, "bucket_min": FLOW_BUCKET_S // 60},
+                   "outlier": OUTLIER, "full_share": FULL_SHARE, "usable_share": USABLE_SHARE, "bucket_min": FLOW_BUCKET_S // 60},
     }

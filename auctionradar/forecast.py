@@ -15,6 +15,8 @@
 채점
 - 다음 거래일 값이 생기면 바로 채점(잠정). 정산 값이 들어오면 다시 채점하고, 정산이거나 3일이 지나면 확정한다.
 - 기준일 뒤 5일 안에 그 품목 거래가 없으면 채점하지 않고 닫는다.
+- 덜 모인 날(prices.py)은 기준일로도 정답으로도 쓰지 않는다. 정답 날이 덜 모였으면 정산이 찰 때까지 기준일 뒤 12일까지 기다리고,
+  그래도 안 차면 채점하지 않고 닫는다.
 - 오차는 |예측 ÷ 실제 − 1|의 평균(MAPE). 80% 구간 적중률, 방향 적중률(1% 넘게 움직인 날), 기준선 대비 개선(같은 품목·같은 날끼리)도 센다.
 
 재학습과 관문 (새 기준일마다 한 번)
@@ -45,7 +47,7 @@ from datetime import date, datetime
 from statistics import median
 
 from . import db, prices
-from .prices import WATCH, History, day_value, load_history, pick_basis
+from .prices import WATCH, History, load_history, pick_basis
 from .timeutil import KST, kst_day, shift_day
 
 MODELS = ("naive", "mean7", "ridge")
@@ -58,6 +60,7 @@ MIN_OBS = 8  # 학습 모델 특징에 필요한 관측 수(7번의 변화)
 MEAN_N = 7
 MEAN_MIN = 3
 TARGET_WITHIN = 5  # 기준일 뒤 이 달력 일 안에 거래가 없으면 닫는다
+PARTIAL_WAIT = 12  # 정답 날 자료가 덜 모였으면 기준일 뒤 이만큼까지 기다린다
 FINAL_AFTER = 3  # 정산이 없어도 이 날 수가 지나면 확정
 FORECAST_OTHERS = 15  # 관심 품목 밖에서 예측할 품목 수(최근 거래 많은 순)
 TRAIN_ITEMS = 80  # 학습에 쓰는 품목 수
@@ -93,6 +96,7 @@ ALARM_COVER = 0.60
 ALARM_COVER_MIN = 40
 META_CHAMP = "forecast_champion"
 META_SKIP = "forecast_skipped"
+META_VOID = "forecast_void_partial"
 
 
 # ---- 때 -------------------------------------------------------------------------
@@ -114,21 +118,23 @@ class Obs:
     p: list[float]
     n: list[int]
     src: list[str]
+    full: list[bool]  # 다 모인 값인지
 
 
 def observations(h: History, key: str, basis: str, until: str) -> Obs:
     per_day = h.cells.get(key, {}).get(basis, {})
-    o = Obs([], [], [], [])
+    o = Obs([], [], [], [], [])
     for d in sorted(per_day):
         if d > until:
             break
-        v = day_value(per_day[d])
+        v = h.value(d, per_day[d])
         if v is None or v[0] <= 0:
             continue
         o.days.append(d)
         o.p.append(v[0])
         o.n.append(v[2])
         o.src.append(v[1])
+        o.full.append(h.full(d, v[1]))
     return o
 
 
@@ -269,12 +275,12 @@ class Row:
 
 
 def dataset(h: History, keys: list[str], until: str) -> list[Row]:
-    """기준일·다음 거래일이 모두 until 이하인 (품목, 기준일) 행."""
+    """기준일·다음 거래일이 모두 until 이하이고 다 모인 (품목, 기준일) 행."""
     rows = []
     for key in keys:
         o = observations(h, key, pick_basis(h.cells.get(key, {})), until)
         for i in range(len(o.days) - 1):
-            if o.days[i + 1] > shift_day(o.days[i], TARGET_WITHIN):
+            if o.days[i + 1] > shift_day(o.days[i], TARGET_WITHIN) or not (o.full[i] and o.full[i + 1]):
                 continue
             rows.append(Row(key, o.days[i], math.log(o.p[i + 1] / o.p[i]), features(o, i), mean_pred(o, i), vol_of(o, i)))
     return rows
@@ -420,8 +426,8 @@ def make(conn: sqlite3.Connection, h: History, base: str, now: int) -> int:
     for key in forecast_items(h, base):
         basis = pick_basis(h.cells.get(key, {}))
         o = observations(h, key, basis, base)
-        if not o.days or o.days[-1] != base:
-            continue  # 기준일에 거래가 없던 품목
+        if not o.days or o.days[-1] != base or not o.full[-1]:
+            continue  # 기준일에 거래가 없거나 덜 모인 품목
         i = len(o.days) - 1
         p, vol = o.p[i], vol_of(o, i)
         label = h.labels.get(key, (key[2:], False))[0]
@@ -451,10 +457,13 @@ def score(conn: sqlite3.Connection, h: History, closed: str, now: int) -> tuple[
         b, key, basis = r["base_date"], r["item_key"], r["basis"]
         per_day = h.cells.get(key, {}).get(basis, {})
         last = min(closed, shift_day(b, TARGET_WITHIN))
-        hit = None
+        hit, waiting = None, False
         for d in sorted(x for x in per_day if b < x <= last):
-            v = day_value(per_day[d])
-            if v is not None and v[0] > 0:
+            v = h.value(d, per_day[d])
+            if v is None or not h.full(d, v[1]):  # 덜 모인 날을 건너뛰고 그다음 날로 채점하지 않는다
+                waiting = True
+                break
+            if v[0] > 0:
                 hit = (d, v)
                 break
         if hit:
@@ -464,11 +473,27 @@ def score(conn: sqlite3.Connection, h: History, closed: str, now: int) -> tuple[
                          "WHERE base_date = ? AND item_key = ? AND final = 0", (d, round(p, 2), src, now, final, b, key))
             new += 0 if r["had"] else 1
             fin += final
-        elif closed >= shift_day(b, TARGET_WITHIN):
+        elif closed >= shift_day(b, PARTIAL_WAIT if waiting else TARGET_WITHIN):
             conn.execute("UPDATE forecasts SET final = 1, scored_at = ? WHERE base_date = ? AND item_key = ? AND final = 0",
                          (now, b, key))
             shut += 1
     return new, fin, shut
+
+
+def void_partial(conn: sqlite3.Connection, h: History, now: int) -> int:
+    """모인 정도를 따지기 전에 낸 예측을 한 번만 살핀다: 낙찰 원본이 덜 모인 날 값으로 낸 예측은 채점에서 뺀다(기록은 남긴다)."""
+    if db.get_meta(conn, META_VOID):
+        return 0
+    bad = [r[0] for r in conn.execute("SELECT DISTINCT base_date FROM forecasts ORDER BY base_date") if not h.full(r[0], "rt")]
+    n = 0
+    for b in bad:
+        cur = conn.execute("UPDATE forecasts SET target_date = NULL, actual = NULL, actual_src = NULL, scored_at = ?, final = 1 "
+                           "WHERE base_date = ?", (now, b))
+        n += cur.rowcount
+        event(conn, now, "void", None, f"기준일 {b} 예측 {cur.rowcount}건을 채점에서 뺌: 그날 낙찰 원본이 평소의 "
+                                       f"{h.share(b, 'rt'):.0%}만 모인 값으로 낸 예측")
+    db.set_meta(conn, META_VOID, str(now))
+    return n
 
 
 # ---- 성적 ------------------------------------------------------------------------
@@ -590,7 +615,7 @@ def check_alarms(conn: sqlite3.Connection, h: History, base: str | None, closed:
         for per_day in per_basis.values():
             for d in days[-SHORT:]:
                 c = per_day.get(d)
-                if c and "rt" in c and "settle" in c and c["rt"][2] >= prices.MIN_TODAY_TRADES:
+                if c and "rt" in c and "settle" in c and h.full(d, "rt") and h.full(d, "settle") and c["rt"][2] >= prices.MIN_TODAY_TRADES:
                     rp, sp = c["rt"][0] / c["rt"][1], c["settle"][0] / c["settle"][1]
                     if sp > 0:
                         diffs.append(abs(rp / sp - 1))
@@ -646,6 +671,7 @@ def run(conn: sqlite3.Connection, now: float) -> str:
     closed = closed_day(now)
     h = load_history(conn, shift_day(closed, -HIST_DAYS), shift_day(closed, 1))
     base = latest_base(h, closed)
+    void_partial(conn, h, now)
     new, fin, shut = score(conn, h, closed, now)
     promoted = review_champion(conn, now)  # 새 예측을 내기 전에: 오늘 예측부터 새 챔피언 표시가 붙게
     parts = []
@@ -656,8 +682,12 @@ def run(conn: sqlite3.Connection, now: float) -> str:
     elif _data_after(conn, base, now):
         if db.get_meta(conn, META_SKIP) != base:
             db.set_meta(conn, META_SKIP, base)
-            event(conn, now, "skip", None, f"기준일 {base} 건너뜀: 다음 거래일 자료가 먼저 들어와 미리 낸 예측이 될 수 없음")
+            why = ("다음 거래일 자료가 먼저 들어와 미리 낸 예측이 될 수 없음" if h.full_day(base)
+                   else "다음 거래일이 시작될 때까지 그날 자료가 다 모이지 않음")
+            event(conn, now, "skip", None, f"기준일 {base} 건너뜀: {why}")
         parts.append(f"기준일 {base} 건너뜀")
+    elif not h.full_day(base):
+        parts.append(f"기준일 {base} 자료가 덜 모여 기다림")
     else:
         latest = conn.execute("SELECT MAX(train_until) FROM models").fetchone()[0]
         rt = retrain(conn, h, base, now) if latest is None or latest < base else "학습 그대로"
@@ -760,5 +790,5 @@ def snapshot(conn: sqlite3.Connection, now: int) -> dict:
                    "gate_prev": GATE_VS_PREV, "promote_pairs": PROMOTE_MIN_PAIRS, "promote_days": PROMOTE_MIN_DAYS, "promote_margin": PROMOTE_MARGIN,
                    "promote_t": PROMOTE_T,
                    "cooldown_days": COOLDOWN_S // 86400, "close_hour": CLOSE_HOUR, "final_after": FINAL_AFTER,
-                   "target_within": TARGET_WITHIN, "features": list(FEATURES)},
+                   "target_within": TARGET_WITHIN, "partial_wait": PARTIAL_WAIT, "features": list(FEATURES)},
     }

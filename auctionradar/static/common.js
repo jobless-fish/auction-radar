@@ -251,6 +251,18 @@
     t.textContent = label;
     f.s.append(t);
   }
+  // 출처 이름. 그날 자료가 평소보다 덜 모였으면 얼마나 모였는지도 적는다
+  function srcText(p) {
+    return (SRC[p.src] || p.src) + (p.cov ? ` · 평소의 ${Math.round(p.cov * 100)}%만 모임` : "");
+  }
+
+  // 하루 평균 추이의 범례
+  function trendLegend(item) {
+    const out = [["line-pt", "하루 평균"], ["live", "오늘(잠정)"], ["zone", "평소 계산 구간"], ["usual", "평소"]];
+    if (item.series.some((p) => p.cov)) out.splice(1, 0, ["part", "덜 모인 날"]);
+    return out;
+  }
+
   function trendChart(box, item) {
     const m = { l: 52, r: 58, t: 10, b: 22 };
     const f = frame(box, `${item.label} 최근 거래일 하루 평균`, m);
@@ -286,11 +298,11 @@
       const [lp, li] = past[past.length - 1];
       f.s.append(svg("line", { x1: x(li), y1: y(lp.p), x2: x(live), y2: y(sr[live].p), class: "line dashed" }));
     }
-    for (const [p, i] of past) f.s.append(svg("circle", { cx: x(i), cy: y(p.p), r: 4, class: "pt" }));
+    for (const [p, i] of past) f.s.append(svg("circle", { cx: x(i), cy: y(p.p), r: 4, class: p.cov ? "pt part" : "pt" }));
     if (live >= 0) f.s.append(svg("circle", { cx: x(live), cy: y(sr[live].p), r: 5, class: "pt live" }));
     hover(f, m, sr.map((_, i) => x(i)), (i) => {
       const p = sr[i];
-      return { x: x(i), y: y(p.p), text: `${p.d} (${wd(p.d)})\n${won(p.p)}${per(item.basis)}\n${SRC[p.src] || p.src} · ${n(p.n)}${p.src === "settle" ? "행" : "건"}` };
+      return { x: x(i), y: y(p.p), text: `${p.d} (${wd(p.d)})\n${won(p.p)}${per(item.basis)}\n${srcText(p)} · ${n(p.n)}${p.src === "settle" ? "행" : "건"}` };
     });
     box.append(f.s);
   }
@@ -349,6 +361,6 @@
     $, SVG, cadence, hm, mdhm, n, nowS, ago, until, sec, el, tag, table,
     showTip, moveTip, hideTip, withTip, svg, topRounded, niceMax, bars, renderStatus, kpi, start,
     won, pct, md, wd, changeEl, niceRange, frame, yAxis, noneText, legend, hover,
-    per, SRC, usualLine, trendChart,
+    per, SRC, srcText, trendLegend, usualLine, trendChart,
   });
 })();
