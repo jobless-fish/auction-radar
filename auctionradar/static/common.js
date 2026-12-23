@@ -508,7 +508,7 @@
   document.querySelectorAll(".scroll").forEach(scrollUi);
 
   window.AR = Object.freeze({
-    showPane: (node) => showPane(node),
+    showPane: (node) => showPane(node), scrollUi,
     $, SVG, cadence, hm, mdhm, n, nowS, ago, until, sec, el, tag, table,
     showTip, moveTip, hideTip, withTip, svg, topRounded, niceMax, bars, renderStatus, kpi, start,
     won, pct, md, wd, changeEl, amount, volumeText, niceRange, frame, yAxis, smooth, noneText, legend, hover,

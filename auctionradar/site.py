@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sqlite3
 import time
@@ -32,11 +33,15 @@ CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'se
        "font-src 'self'; base-uri 'none'; form-action 'none'")
 PAGES = ("index.html", "prices.html", "forecast.html", "orders.html", "explain.html", "ops.html")
 ADMIN_PAGE = "admin/index.html"
+# 발주 화면을 첫 화면·탭·해설에 드러낼지. 끄면 링크와 문구만 빠진다(제안 계산, 관리자 승인 화면, orders.html 주소는 그대로).
+SHOW_ORDERS = False
+ORDERS_ONLY = re.compile(r"<!--orders-->(.*?)<!--/orders-->", re.S)  # HTML에서 발주를 드러낼 때만 남기는 토막
 # 관리자 화면은 발주 화면(orders.html)을 그대로 쓰고, 이 바꿈만 한다(한 벌만 고치면 되게)
 ADMIN_SWAPS = (
     ("<title>auction-radar · 발주 (가상 식당 체인)</title>", "<title>auction-radar · 발주 승인 (관리자)</title>"),
     ('href="style.css"', 'href="../style.css"'),
     ('src="common.js"', 'src="../common.js"'),
+    ('src="cases.js"', 'src="../cases.js"'),
     ('src="orders.js"', 'src="../orders.js"'),
     ('data-admin="0"', 'data-admin="1"'),
     ('<a class="brand" href="./"', '<a class="brand" href="../"'),
@@ -48,11 +53,13 @@ ADMIN_SWAPS = (
     ('<a href="explain.html">', '<a href="../explain.html">'),
     ('<a href="ops.html">', '<a href="../ops.html">'),
 )
-STATIC_FILES = ("common.js", "home.js", "ops.js", "prices.js", "forecast.js", "orders.js", "explain.js", "style.css")
+CASE_IMAGES = tuple(f"case-{n}.webp" for n in ("order", "biz", "growth", "md", "report", "ship"))  # ? 창의 그림
+STATIC_FILES = (*CASE_IMAGES, "common.js", "cases.js", "home.js", "ops.js", "prices.js", "forecast.js", "orders.js", "explain.js", "style.css")
 
 
 def page_html(cadence_s: int, name: str = "index.html") -> str:
     html = (STATIC_DIR / name).read_text(encoding="utf-8")
+    html = ORDERS_ONLY.sub(r"\1" if SHOW_ORDERS else "", html)
     marker = '<meta charset="utf-8">'
     if marker not in html:
         raise RuntimeError(f"{name}에 charset meta가 없습니다")
@@ -94,7 +101,7 @@ def export_site(conn: sqlite3.Connection, out: Path, now: int, s: Settings, *, c
     ex["cadence_s"] = cadence_s
     ex["health"] = data["health"]
     pr["impact"] = home.impact(pr, od)
-    hm = home.snapshot(pr, od, fc, data["health"])
+    hm = home.snapshot(pr, od, fc, data["health"], show_orders=SHOW_ORDERS)
     hm["cadence_s"] = cadence_s
     hm["food"] = food.headline(pr["food"])
     hm["trend"] = trend.snapshot(keep, pr["food"])

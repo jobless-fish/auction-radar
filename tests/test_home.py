@@ -1,6 +1,7 @@
 """첫 화면(한눈에 보기): 따라갈 품목 고르기, 메뉴·제안·승인·해설 값 옮겨 담기, 값이 없을 때."""
 
 import copy
+import json
 
 from auctionradar import advice, home
 
@@ -135,6 +136,17 @@ def test_quiet_day_has_no_issues_and_calm_advice():
     assert [(i["title"], i["level"]) for i in x] == [("승인 없이 마감된 발주 제안", "warn")]
     down = snap(prices(), orders(), h={"level": "down", "text": "수집기 멈춤"})
     assert [i["id"] for i in down["issues"]["list"]] == ["data"] and down["glance"][4]["level"] == "warn"
+
+
+def test_orders_hidden_everywhere():
+    """발주를 숨기면 첫 화면 자료에 발주 칸·결정할 일·제안·링크가 하나도 남지 않는다. 메뉴 원가는 남는다."""
+    p = prices(item("상추", 1.0, "spike_up", today={"price": 2000, "n": 50}, usual={"price": 1000}))
+    o = orders([hot_menu("쌈밥", 0.35, 0.40)], [proposal("s1", "pending", ("상추", 2.0))])
+    got = home.snapshot(p, o, FORECAST, OK, show_orders=False)
+    assert len(got["glance"]) == 4 and [x["id"] for x in got["issues"]["list"]] == ["menu:쌈밥", "price:상추"]
+    assert len(got["advice"]) == len(snap(p, o)["advice"]) - 1
+    text = json.dumps(got, ensure_ascii=False)
+    assert "orders.html" not in text and "발주" not in text and "승인" not in text
 
 
 def test_shipper_advice_needs_enough_trades():

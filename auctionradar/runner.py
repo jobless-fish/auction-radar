@@ -112,7 +112,7 @@ class Runner:
             Job("survey", "조사가격", settings.survey_every_s, self._survey, api="survey", solo=True),
             Job("rollup", "시세 집계", settings.rollup_every_s, self._rollup),
             Job("forecast", "예측·채점", settings.forecast_every_s, self._forecast),
-            Job("orders", "발주(가상 체인)", settings.orders_every_s, self._orders),
+            Job("orders", "가상 식당 체인", settings.orders_every_s, self._orders),
             Job("purge", "정리", settings.purge_every_s, self._purge),
         ]
         self._restore(load_status(conn))

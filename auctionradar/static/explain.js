@@ -15,6 +15,8 @@
   const kg = (v) => (v === null || v === undefined ? "-" : Number(v).toLocaleString("ko-KR", { maximumFractionDigits: 1 }));
   const usd = (v) => (v === null || v === undefined ? "-" : v === 0 ? "$0" : `$${Number(v).toFixed(v < 1 ? 3 : 2)}`);
   let facts = {};
+  const ORDERS = !!$("x-stores"); // 발주를 숨기면 초안과 발주 근거를 함께 감춘다
+  const ORDER_KIND = ["proposal", "line", "stock"];
 
   // ---- 근거 칩: 누르면 근거 표의 그 줄로 ------------------------------------------------
   function chips(refs) {
@@ -52,7 +54,7 @@
     box.append(kpi("검증 통과", c ? `${c.passed}/${c.total}` : "-", "문장",
       m.total ? `30일 ${Math.round((m.passed / m.total) * 100)}% 통과 · ${m.total - m.passed}개 뺌` : "아직 없음",
       c && c.passed < c.total ? "warn" : undefined));
-    box.append(kpi("발주 초안", c ? String(c.changes) : "-", "줄", `30일 초안 ${m.offered}줄 · 사람이 참고한 결정 ${m.used}건`));
+    if (ORDERS) box.append(kpi("발주 초안", c ? String(c.changes) : "-", "줄", `30일 초안 ${m.offered}줄 · 사람이 참고한 결정 ${m.used}건`));
     box.append(kpi("비용(추정, 30일)", usd(m.cost), "", `${m.calls}번 보냄 · 거절 ${m.refused} · 실패 ${m.error + m.invalid} · 대체 모델 ${m.fallback}`));
   }
 
@@ -62,7 +64,7 @@
     $("sim-banner").hidden = !(c && c.sim);
     const pts = $("x-points");
     pts.replaceChildren();
-    $("x-stores").replaceChildren();
+    if (ORDERS) $("x-stores").replaceChildren();
     $("x-caveats").replaceChildren();
     $("tbl-dropped").replaceChildren();
     if (!c) {
@@ -77,13 +79,13 @@
     $("x-sub").textContent = `E${c.id} · ${mdhm(c.at)} · ${c.served || c.model}${c.fallback ? " (대체 모델)" : ""}${c.sim ? " · 가상 응답" : ""}`;
     $("x-head").textContent = k.headline || "(제목은 검증에서 뺐습니다)";
     if (!k.points.length) pts.append(el("li", "empty", "통과한 문장이 없습니다."));
-    k.points.forEach((p) => {
+    k.points.filter((p) => ORDERS || !p.refs.some((r) => facts[r] && ORDER_KIND.includes(facts[r].kind))).forEach((p) => {
       const li = el("li", `pt ${p.kind}`);
       li.append(el("span", `kind ${p.kind}`, p.kind === "fact" ? "사실" : "추정"), el("span", "pt-text", p.text), chips(p.refs));
       pts.append(li);
     });
 
-    const stores = $("x-stores");
+    const stores = $("x-stores") || el("div");
     if (!k.stores.length) stores.append(el("p", "note", "승인 대기 중인 발주 제안이 없어 초안이 없습니다."));
     k.stores.forEach((s) => {
       const box = el("div", "store");
@@ -112,8 +114,9 @@
       stores.append(box);
     });
 
-    $("x-cav-title").hidden = !k.caveats.length;
-    k.caveats.forEach((t) => $("x-caveats").append(el("li", "", t)));
+    const caveats = k.caveats.filter((t) => ORDERS || !/발주|제안|승인/.test(t));
+    $("x-cav-title").hidden = !caveats.length;
+    caveats.forEach((t) => $("x-caveats").append(el("li", "", t)));
 
     $("x-dropped").hidden = false;
     $("x-dropped-sum").textContent = `검증에서 뺀 문장 ${k.dropped.length}개`;
@@ -124,15 +127,16 @@
   function renderFacts(d) {
     const c = d.current;
     facts = {};
-    const list = c ? c.facts : [];
-    list.forEach((f) => { facts[f.id] = f; });
+    const sent = c ? c.facts : [];
+    sent.forEach((f) => { facts[f.id] = f; });
+    const list = sent.filter((f) => ORDERS || !ORDER_KIND.includes(f.kind));
     const used = new Map();
     if (c) {
       const k = c.checked;
-      const all = [...k.points.flatMap((p) => p.refs), ...k.stores.flatMap((s) => [...s.refs, ...s.changes.flatMap((x) => x.refs)])];
+      const all = [...k.points.flatMap((p) => p.refs), ...(ORDERS ? k.stores : []).flatMap((s) => [...s.refs, ...s.changes.flatMap((x) => x.refs)])];
       all.forEach((r) => used.set(r, (used.get(r) || 0) + 1));
     }
-    $("f-sub").textContent = c ? `${list.length}개 · 해설에 쓴 것 ${used.size}개` : "";
+    $("f-sub").textContent = c ? `${list.length}개 · 해설에 쓴 것 ${used.size}개${sent.length > list.length ? ` · 숨겨 둔 발주 기능의 근거 ${sent.length - list.length}개는 뺌` : ""}` : "";
     const tbl = $("tbl-facts");
     table(tbl, [{ t: "번호" }, { t: "종류" }, { t: "내용", cls: "wrap" }],
       list.map((f) => [{ t: f.id, cls: used.has(f.id) ? "fid used" : "fid" }, KIND[f.kind] || f.kind, { t: f.text, cls: "wrap" }]),
@@ -142,7 +146,7 @@
 
   function renderHist(d) {
     table($("tbl-hist"), [
-      { t: "번호" }, { t: "보낸 때" }, { t: "결과" }, { t: "답한 모델" }, { t: "문장 통과", num: true }, { t: "초안", num: true },
+      { t: "번호" }, { t: "보낸 때" }, { t: "결과" }, { t: "답한 모델" }, { t: "문장 통과", num: true }, ...(ORDERS ? [{ t: "초안", num: true }] : []),
       { t: "토큰(입력·출력)", num: true }, { t: "비용", num: true }, { t: "걸린 시간", num: true },
     ], d.history.map((h) => {
       const [, lv] = STATE[h.status] || ["", "muted"];
@@ -151,7 +155,7 @@
       if (h.sim) res.append(el("span", "sig muted", "가상 응답"));
       if (h.fallback) res.append(el("span", "sig muted", "대체 모델"));
       if (h.error) withTip(res, h.error);
-      return [`E${h.id}`, mdhm(h.at), res, h.served || "-", h.total ? `${h.passed}/${h.total}` : "-", h.changes ?? "-",
+      return [`E${h.id}`, mdhm(h.at), res, h.served || "-", h.total ? `${h.passed}/${h.total}` : "-", ...(ORDERS ? [h.changes ?? "-"] : []),
         h.usage ? `${A.n(h.usage.input)} · ${A.n(h.usage.output)}` : "-", usd(h.cost), h.ms ? A.sec(h.ms) : "-"];
     }), "아직 보낸 적이 없습니다");
   }
@@ -159,14 +163,14 @@
   function renderRules(d) {
     const g = d.config;
     const rules = [
-      ["언제 보내나", `하루 한 번. ${g.start_hour}시(거래일 마감) 뒤, 그날 발주 제안이 나오면(늦어도 ${g.wait_until}시) 보냅니다. 근거가 지난 해설과 같으면 보내지 않고, 실패해도 하루 ${g.daily_max}번을 넘기지 않습니다.`],
+      ["언제 보내나", `하루 한 번. ${g.start_hour}시(거래일 마감) 뒤, 그날 ${ORDERS ? "발주 제안이 나오면" : "값 계산이 끝나면"}(늦어도 ${g.wait_until}시) 보냅니다. 근거가 지난 해설과 같으면 보내지 않고, 실패해도 하루 ${g.daily_max}번을 넘기지 않습니다.`],
       ["무엇을 보내나", "시세·예측·메뉴 원가·발주 제안·재고·수집 상태에서 뽑은 숫자 문장(근거 숫자 표)만 보냅니다. 사람이 쓴 메모, 인증키, 기사 제목은 보내지 않습니다."],
       ["모델", `${g.model} · 노력(effort) ${g.effort} · 답은 정해진 JSON 모양(구조화 출력)으로 받습니다. 정책상 거절하면 서버 쪽 대체 모델이 이어 받고, 그래도 거절하면 '거절'로 남깁니다.`],
-      ["검증", "문장마다 근거 번호가 실제로 있는지, 문장 속 숫자가 그 근거에 적힌 숫자인지(반올림만 허용) 코드가 다시 봅니다. 발주 초안은 승인 대기 제안의 품목인지, 수정 한도 안인지, 포장 단위의 배수인지 봅니다. 못 지나간 것은 '검증에서 뺀 문장'에 남깁니다."],
-      ["실행", "해설은 아무것도 실행하지 않습니다. 관리자가 승인 화면에서 '초안 넣기'를 누르면 입력칸만 채워지고, 사유를 확인해 승인 버튼을 눌러야 주문이 됩니다. 그 결정은 사람 이름과 초안 번호와 함께 감사 로그에 남습니다."],
+      ["검증", `문장마다 근거 번호가 실제로 있는지, 문장 속 숫자가 그 근거에 적힌 숫자인지(반올림만 허용) 코드가 다시 봅니다. ${ORDERS ? "발주 초안은 승인 대기 제안의 품목인지, 수정 한도 안인지, 포장 단위의 배수인지 봅니다. " : ""}못 지나간 것은 '검증에서 뺀 문장'에 남깁니다.`],
+      ORDERS && ["실행", "해설은 아무것도 실행하지 않습니다. 관리자가 승인 화면에서 '초안 넣기'를 누르면 입력칸만 채워지고, 사유를 확인해 승인 버튼을 눌러야 주문이 됩니다. 그 결정은 사람 이름과 초안 번호와 함께 감사 로그에 남습니다."],
       ["비용", g.prices ? `공개 단가 입력 $${g.prices[0]}/백만 토큰 · 출력 $${g.prices[1]}/백만 토큰으로 셈한 추정입니다.` : "단가표에 없는 모델이라 비용을 셈하지 않습니다."],
     ];
-    $("list-rules").replaceChildren(...rules.map(([h, t]) => {
+    $("list-rules").replaceChildren(...rules.filter(Boolean).map(([h, t]) => {
       const li = el("li");
       const head = el("div", "f-head");
       head.append(el("strong", "", h));

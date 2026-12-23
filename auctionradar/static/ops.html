@@ -6,6 +6,7 @@
 <title>auction-radar · 수집 운영</title>
 <link rel="stylesheet" href="style.css">
 <script src="common.js" defer></script>
+<script src="cases.js" defer></script>
 <script src="ops.js" defer></script>
 </head>
 <body class="viz-root">
@@ -14,12 +15,13 @@
     <span class="logo" aria-hidden="true">AR</span>
     <span class="brand-text"><strong>auction-radar</strong><small>전국 공영도매시장 경매 수집 관제</small></span>
   </a>
+  <button type="button" class="ask" id="cases-open" aria-haspopup="dialog" aria-label="활용 사례 보기" title="활용 사례 보기">?</button>
   <nav class="tabs" aria-label="화면 고르기">
     <a href="./">한눈에 보기</a>
     <a href="prices.html">오늘 시세</a>
     <a href="forecast.html">예측</a>
-    <a href="orders.html">발주</a>
-    <a href="explain.html">해설</a>
+<!--orders-->    <a href="orders.html">발주</a>
+<!--/orders-->    <a href="explain.html">해설</a>
     <a href="ops.html" aria-current="page">수집 운영</a>
   </nav>
   <div class="meta">

@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>활용 사례 구상 화면 (숫자는 모두 예시)</title>
+<!-- ? 사례 창의 구상 화면 세 장. 960×600으로 찍어 static/case-*.webp로 넣는다. 회사·숫자는 모두 지어낸 예시 -->
+<style>
+*{box-sizing:border-box}body{margin:0;background:#888;word-break:keep-all;font:15px/1.45 "Pretendard","Noto Sans KR",sans-serif;color:#1f1f1f;font-variant-numeric:tabular-nums}
+.s{width:960px;height:600px;background:#f7f7f7;display:flex;flex-direction:column;overflow:hidden;margin-bottom:20px}
+.t{display:flex;align-items:center;gap:12px;padding:14px 22px;background:#fff;border-bottom:1px solid #ddd}.t b{font-size:19px}.t span{color:#6f6f6f}.t em{margin-left:auto;font-style:normal;font-size:13px;font-weight:600;color:#525252;border:1px dashed #bbb;border-radius:5px;padding:3px 10px;background:#fff}
+.m{flex:1;min-height:0;display:grid;gap:12px;padding:12px 18px 14px}.c{background:#fff;border:1px solid #ddd;border-radius:7px;padding:11px 15px;min-width:0;display:flex;flex-direction:column}
+h3{margin:0 0 8px;font-size:16px}.k{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;grid-column:1/-1}.k .c{padding:10px 16px}.k small{color:#6f6f6f;font-size:13px}.k strong{font-size:25px;line-height:1.3}.o{color:#a35600}
+table{width:100%;border-collapse:collapse}th{text-align:right;font-size:13px;color:#525252;padding:6px 8px;border-bottom:1px solid #ddd}td{text-align:right;padding:10px 8px;border-bottom:1px solid #eee}th:first-child,td:first-child{text-align:left}td:first-child{font-weight:600}
+.u{color:#c4000f;font-weight:700}.d{color:#1f5fbf;font-weight:700}.p{display:inline-block;padding:2px 10px;border-radius:99px;font-size:13px;font-weight:600;background:#f0f0f0;color:#525252}.p.a{background:#285388;color:#fff}.p.r{background:#fde7e8;color:#c4000f}.p.b{background:#e3edfb;color:#1f5fbf}
+.n{background:#f7f7f7;border:1px solid #e4e4e4;border-radius:6px;padding:12px 14px;font-size:14px;line-height:1.65}.btn{align-self:flex-end;margin-top:10px;background:#285388;color:#fff;border-radius:6px;padding:7px 16px;font-weight:600;font-size:14px}
+svg{display:block;width:100%}svg text{font-size:13px;fill:#6f6f6f}
+.i{display:flex;align-items:center;gap:10px;padding:12px;border:1px solid #ddd;border-radius:7px;margin-bottom:9px}.i.on{border-color:#285388;box-shadow:0 0 0 1px #285388;background:#f3f8fe}.i div{flex:1}.i small{display:block;color:#6f6f6f}
+.ph{width:222px;margin:2px auto 0;flex:1;border:8px solid #222;border-bottom:0;border-radius:32px 32px 0 0;background:#fff;padding:20px 14px;display:flex;flex-direction:column;gap:12px}.push{background:#eef0f3;border-radius:14px;padding:11px 13px;font-size:14px}.ban{background:#e3f3e8;border-radius:12px;padding:16px;font-size:20px;font-weight:700;line-height:1.35}.ban small{display:block;font-size:13px;font-weight:500;color:#1d7a3e}.pd{display:grid;grid-template-columns:1fr 1fr;gap:9px}.pd div{border:1px solid #e4e4e4;border-radius:10px;padding:10px;font-size:14px}.pd i{display:block;height:56px;border-radius:7px;background:#f0f4ee;margin-bottom:7px;font-style:normal;text-align:center;font-size:30px;line-height:56px}
+.bar{display:grid;grid-template-columns:64px 1fr 54px;align-items:center;gap:8px;margin:7px 0;font-size:14px}.bar i{height:20px;border-radius:0 4px 4px 0;background:#bbb}.bar i.g{background:#285388}
+.w{display:grid;grid-template-columns:repeat(7,1fr);gap:8px}.w div{border:1px solid #ddd;border-radius:6px;padding:8px 10px;min-height:70px;font-size:14px}.w small{display:block;color:#6f6f6f;margin-bottom:5px}
+</style></head><body>
+<section class="s" id="biz"><div class="t"><b>납품 단가 점검</b><span>급식 회사 구매팀</span><em>구상 화면 · 숫자는 예시</em></div>
+<div class="m" style="grid-template-columns:1.45fr 1fr;grid-template-rows:auto 1fr">
+<div class="k"><div class="c"><small>점검할 계약</small><strong>4건</strong></div><div class="c"><small>이번 달 식자재 예산</small><strong class="o">4.2% 초과 예상</strong></div><div class="c"><small>재협상하면 줄일 수 있는 돈</small><strong>월 380만 원</strong></div></div>
+<div class="c"><h3>계약 단가와 경매가 비교</h3><table><tr><th>품목</th><th>계약 단가</th><th>경매가 환산</th><th>차이</th><th>제안</th></tr>
+<tr style="background:#f3f8fe"><td>무</td><td>680원/kg</td><td>410원/kg</td><td class="d">−39.7%</td><td><span class="p a">재협상</span></td></tr>
+<tr><td>대파</td><td>2,900원/kg</td><td>2,150원/kg</td><td class="d">−25.9%</td><td><span class="p a">재협상</span></td></tr>
+<tr><td>양파</td><td>1,450원/kg</td><td>1,420원/kg</td><td>−2.1%</td><td><span class="p">그대로</span></td></tr>
+<tr><td>오이</td><td>4,600원/kg</td><td>8,300원/kg</td><td class="u">+80.4%</td><td><span class="p r">물량 확보 확인</span></td></tr>
+<tr><td>상추</td><td>9,800원/kg</td><td>14,900원/kg</td><td class="u">+52.0%</td><td><span class="p r">대체 품목 검토</span></td></tr></table></div>
+<div class="c"><h3>무, 최근 석 달</h3><svg viewBox="0 0 400 165"><path d="M10 130H390" stroke="#ddd"/><path d="M10 48H390" stroke="#525252" stroke-width="2" stroke-dasharray="6 5"/><path d="M10 40C60 34 90 52 140 56S220 62 260 84S340 112 390 116" fill="none" stroke="#1f5fbf" stroke-width="3"/><circle cx="390" cy="116" r="5" fill="#1f5fbf"/><text x="282" y="38">계약 단가</text><text x="282" y="82">경매가 환산</text><text x="10" y="152">10월</text><text x="185" y="152">11월</text><text x="360" y="152">12월</text></svg>
+<h3 style="margin-top:8px">거래처에 보낼 글 초안</h3><div class="n">무 경매가가 한 달 넘게 계약 단가보다 낮습니다. 1월 납품분부터 단가를 다시 협의하고 싶습니다. 근거 자료를 함께 보냅니다.</div><div class="btn">담당자 확인 뒤 보내기</div></div></div></section>
+
+<section class="s" id="growth"><div class="t"><b>오늘의 혜택 자동 편성</b><span>장보기 앱 그로스팀</span><em>구상 화면 · 숫자는 예시</em></div>
+<div class="m" style="grid-template-columns:1.05fr 258px 1.05fr">
+<div class="c"><h3>값이 내린 품목에서 고른 후보</h3>
+<div class="i on"><div><b>무</b><small>최근 산 고객 1만 2천 명</small></div><span class="d">−47%</span><span class="p a">편성</span></div>
+<div class="i"><div><b>대파</b><small>최근 산 고객 2만 1천 명</small></div><span class="d">−28%</span><span class="p b">후보</span></div>
+<div class="i"><div><b>배추</b><small>김장 재료 담은 8천 명</small></div><span class="d">−22%</span><span class="p b">후보</span></div>
+<div class="i"><div><b>상추</b><small>값이 올라 혜택에서 뺌</small></div><span class="u">+81%</span><span class="p">제외</span></div>
+<div class="n" style="margin-top:auto">경매가가 내리면 후보에 올리고, 재고와 마진을 넘지 않는 만큼만 편성합니다.</div></div>
+<div class="c" style="padding-bottom:0"><h3>고객이 보는 화면</h3><div class="ph"><div class="push"><b>무값이 절반 가까이 내렸어요</b><br>오늘 국거리 어떠세요?</div><div class="ban"><small>오늘의 혜택</small>내린 만큼<br>싸게 드려요</div><div class="pd"><div><i>🥬</i>배추<br><b>2,480원</b></div><div><i>🧅</i>양파<br><b>3,290원</b></div></div></div></div>
+<div class="c"><h3>문구 실험 (A/B)</h3><div class="n" style="margin-bottom:8px"><b>A</b> 무 할인 중<br><b>B</b> 무값이 절반 가까이 내렸어요</div>
+<b style="font-size:14px;margin-top:6px">알림을 누른 비율</b><div class="bar">A<i style="width:62%"></i>3.1%</div><div class="bar">B<i class="g" style="width:88%"></i>4.4%</div>
+<b style="font-size:14px;margin-top:10px">구매로 이어진 비율</b><div class="bar">A<i style="width:45%"></i>0.9%</div><div class="bar">B<i class="g" style="width:70%"></i>1.4%</div>
+<div class="n" style="margin-top:auto">B가 앞서고 있습니다. 표본이 더 모이면 B로 넓힙니다.</div></div></div></section>
+
+<section class="s" id="md"><div class="t"><b>판매가와 행사 조정</b><span>동네 마트 상품팀</span><em>구상 화면 · 숫자는 예시</em></div>
+<div class="m" style="grid-template-rows:1fr auto"><div class="c"><h3>오늘 바꿀 만한 판매가</h3><table><tr><th>품목</th><th>경매가 변화</th><th>지금 판매가</th><th>지금 마진율</th><th>제안 판매가</th><th>제안 마진율</th><th>할 일</th></tr>
+<tr><td>오이 5개</td><td class="u">+60.0%</td><td>3,980원</td><td class="u">6%</td><td><b>4,980원</b></td><td>25%</td><td><span class="p r">값 올리기</span></td></tr>
+<tr><td>깻잎 3묶음</td><td class="u">+24.5%</td><td>2,480원</td><td>17%</td><td><b>2,680원</b></td><td>23%</td><td><span class="p r">값 올리기</span></td></tr>
+<tr><td>대파 1단</td><td class="d">−28.3%</td><td>2,980원</td><td>41%</td><td><b>2,480원</b></td><td>29%</td><td><span class="p b">행사로 내리기</span></td></tr>
+<tr><td>무 1개</td><td class="d">−47.1%</td><td>1,980원</td><td>52%</td><td><b>1,280원</b></td><td>26%</td><td><span class="p b">행사로 내리기</span></td></tr>
+<tr><td>양파 1.5kg</td><td>+1.9%</td><td>3,480원</td><td>27%</td><td>3,480원</td><td>27%</td><td><span class="p">그대로</span></td></tr></table></div>
+<div class="c"><h3>다음 주 행사 달력</h3><div class="w"><div><small>월</small>무 전단</div><div><small>화</small>무 전단</div><div><small>수</small></div><div><small>목</small>대파 묶음</div><div><small>금</small>대파 묶음<br>국거리 모음</div><div><small>토</small>국거리 모음</div><div><small>일</small></div></div></div></div></section>
+</body></html>

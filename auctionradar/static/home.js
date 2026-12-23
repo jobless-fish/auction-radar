@@ -3,7 +3,8 @@
 (() => {
   "use strict";
   const { $, el, table, n, won, md, wd, hm, changeEl, amount, volumeText, legend, renderStatus, kpi, showPane, per, srcText, trendLegend, trendChart, showTip, moveTip, hideTip, svg, frame, yAxis, smooth, niceRange, hover, pct, noneText, start } = window.AR;
-  const STEPS = ["s-auction", "s-price", "s-cost", "s-order", "s-approve"];
+  const STEPS = ["s-auction", "s-price", "s-cost", "s-order", "s-approve"].filter($); // 발주를 숨기면 뒤의 두 단계가 없다
+  const ORDERS = STEPS.includes("s-order");
   const LEVEL = { spike_up: "급등", up: "상승", flat: "평소와 비슷", down: "하락", spike_down: "급락" };
   const kg = (v) => Number(v).toLocaleString("ko-KR", { maximumFractionDigits: 1 });
   const rate = (v) => `${(v * 100).toFixed(1)}%`;
@@ -14,6 +15,7 @@
   // big: 글자나 Node, say: 줄 목록. 둘 다 없으면 '-'와 뼈대 설명으로 되돌린다
   function fill(id, big, says) {
     const s = $(id);
+    if (!s) return;
     s.classList.toggle("none", big === null);
     s.querySelector(".big").replaceChildren(big === null ? "-" : big);
     s.querySelector(".say").textContent = says && says.length ? says.filter(Boolean).join(" ") : base[id];
@@ -441,9 +443,9 @@
       $("d-link").textContent = x.link[1];
       return;
     }
-    $("d-title").textContent = it ? `${it.label}, 경매에서 발주까지` : "품목 하나가 거쳐 가는 과정";
+    $("d-title").textContent = it ? `${it.label}, 경매에서 ${ORDERS ? "발주" : "원가"}까지` : "품목 하나가 거쳐 가는 과정";
     $("d-mark").replaceChildren();
-    $("d-say").textContent = it ? "도매시장에서 바뀐 값이 메뉴 원가와 내일 발주로 이어지는 과정입니다." : "오늘 낙찰이 들어오면 숫자가 채워집니다.";
+    $("d-say").textContent = it ? `도매시장에서 바뀐 값이 메뉴 원가${ORDERS ? "와 내일 발주" : ""}로 이어지는 과정입니다.` : "오늘 낙찰이 들어오면 숫자가 채워집니다.";
     $("s-price").querySelector(".more").href = it ? `prices.html#${encodeURIComponent(it.label)}` : "prices.html";
     renderSteps(d, it);
     renderTrend(d, it);

@@ -86,8 +86,8 @@ def _moves(forecast: dict, signal: float) -> tuple[list[str], list[str]]:
     return up, down
 
 
-def glance(items: list[dict], orders: dict, forecast: dict, health: dict) -> list[dict]:
-    """맨 위 요약 칸. level이 warn이면 눈에 띄게 그린다."""
+def glance(items: list[dict], orders: dict, forecast: dict, health: dict, show_orders: bool = True) -> list[dict]:
+    """맨 위 요약 칸. level이 warn이면 눈에 띄게 그린다. show_orders가 꺼지면 발주 칸을 뺀다."""
     up = [i["label"] for i in items if i["level"] == "spike_up"]
     down = [i["label"] for i in items if i["level"] == "spike_down"]
     out = [{"label": "오늘 시장", "value": f"급등 {len(up)} · 급락 {len(down)}" if items else "-", "level": "warn" if up else "",
@@ -102,9 +102,9 @@ def glance(items: list[dict], orders: dict, forecast: dict, health: dict) -> lis
                 "value": "-" if not forecast["next"] else "오늘과 비슷" if same else f"오름 {len(fu)} · 내림 {len(fd)}",
                 "sub": f"지금 쓰는 예측: {forecast['champion']['label']}"})
     cur, pend = orders["current"], _pending(orders)
-    if pend:
+    if show_orders and pend:
         out.append({"label": "발주 (가상)", "value": f"승인 대기 {len(pend)}건", "level": "warn", "sub": f"{_hm(pend[0]['deadline_at'])}까지 사람이 결정"})
-    else:
+    elif show_orders:
         ok = sum(1 for p in cur if p["status"] in ("approved", "edited"))
         out.append({"label": "발주 (가상)", "value": f"승인 {ok}/{len(cur)}건" if cur else "-", "level": "",
                     "sub": "결정이 끝났습니다" if cur else f"{orders['rules']['propose_hour']}시에 제안을 만듭니다"})
@@ -115,14 +115,14 @@ def glance(items: list[dict], orders: dict, forecast: dict, health: dict) -> lis
     return out
 
 
-def issues(items: list[dict], impact: dict, orders: dict, forecast: dict, health: dict) -> dict[str, Any]:
+def issues(items: list[dict], impact: dict, orders: dict, forecast: dict, health: dict, show_orders: bool = True) -> dict[str, Any]:
     """지금 볼 문제. level: now(오늘 안에 결정), warn(문제), info(알아 둘 것)."""
     out: list[dict] = []
     names = {s["id"]: s["name"] for s in orders["chain"]["stores"]}
     cur, pend = orders["current"], _pending(orders)
     expired = [p for p in cur if p["status"] == "expired"]
     todo = pend or expired
-    if todo:
+    if todo and show_orders:
         rows = [[names.get(p["store"], p["store"]), f"{sum(1 for x in p['lines'] if x['suggested'])}품목",
                  f"{round(p['total']):,}원" if p.get("total") is not None else "-"] for p in todo]
         rule = "승인하지 않으면 제안은 버려지고 매장이 예전 방식으로 주문합니다."
@@ -142,7 +142,7 @@ def issues(items: list[dict], impact: dict, orders: dict, forecast: dict, health
                            + (f" 가장 큰 원인은 {top['item']}({_sign(top['delta'])})입니다." if top else "")
                            + f" 판매가만으로 평소 원가율에 맞추려면 {m['price']:,}원을 약 {round(need, -2):,.0f}원으로 올려야 합니다.",
                     "head": ["재료", "한 그릇에 쓰는 양", "평소와 차이"],
-                    "rows": [[d["item"], f"{d['g']}g", _sign(d["delta"])] for d in dr], "link": ["orders.html", "메뉴 원가와 추이 보기"]})
+                    "rows": [[d["item"], f"{d['g']}g", _sign(d["delta"])] for d in dr], "link": ["orders.html", "메뉴 원가와 추이 보기"] if show_orders else ["prices.html", "재료 시세 보기"]})
     ups = _ups(items, impact)
     for i in ups[:MAX_UP]:
         im = impact[i["label"]]
@@ -238,7 +238,7 @@ def _data_owner(forecast: dict) -> tuple[str, str]:
     return (f"경보 {len(alarms)}건 원인 확인" if alarms else "학습에 쓸 기록 쌓기" if waiting else "예측 성적 지켜보기"), model + done
 
 
-def advice(items: list[dict], impact: dict, orders: dict, forecast: dict) -> list[dict]:
+def advice(items: list[dict], impact: dict, orders: dict, forecast: dict, show_orders: bool = True) -> list[dict]:
     """사용자별 오늘의 제안. now: 지금 되는 것, next: 같은 자료와 ML로 넓힐 수 있는 것(아직 없음)."""
     *ship, ship_link = _shipper(items)
     cards = (
@@ -246,7 +246,7 @@ def advice(items: list[dict], impact: dict, orders: dict, forecast: dict) -> lis
          "급등 감지, 다음 거래일 값 예측과 매일 채점", "급등 알림 보내기, 거래처 견적과 경매가 견주기"),
         ("점장", "매장", True, _manager(orders), ["orders.html", "매장별 제안"],
          "판매·재고로 살 양 제안, 사람이 승인", "실제 판매(POS)와 재고 연결, 판매량 예측 학습"),
-        ("메뉴·가격 담당", "식당 본사", True, _menu_owner(orders), ["orders.html", "메뉴 원가"],
+        ("메뉴·가격 담당", "식당 본사", True, _menu_owner(orders), ["orders.html", "메뉴 원가"] if show_orders else ["prices.html", "재료 시세"],
          "경매가가 바뀌면 메뉴 원가율 다시 계산", "목표 원가율을 넘으면 대체 재료와 가격안 제안"),
         ("산지·출하 담당", "농가·유통", False, ship, [ship_link, "시장별 평균"],
          "시장마다 오늘 평균 비교", "등급·운송비를 넣은 출하 시장 추천"),
@@ -254,4 +254,4 @@ def advice(items: list[dict], impact: dict, orders: dict, forecast: dict) -> lis
          "모델끼리 겨뤄 나은 쪽으로 교체, 자료 이상 경보", "다른 품목·지역, 거래처 자료로 확장"),
     )
     return [{"who": w, "org": o, "fake": f, "title": t, "why": y, "link": ln, "now": n, "next": x}
-            for w, o, f, (t, y), ln, n, x in cards]
+            for w, o, f, (t, y), ln, n, x in cards if show_orders or w != "점장"]  # 점장에게 할 말은 발주 제안뿐이다

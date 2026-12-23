@@ -98,7 +98,7 @@ def _approval(orders: dict) -> dict | None:
             "total": len(cur), "counts": counts}
 
 
-def snapshot(prices: dict, orders: dict, forecast: dict, health: dict) -> dict[str, Any]:
+def snapshot(prices: dict, orders: dict, forecast: dict, health: dict, *, show_orders: bool = True) -> dict[str, Any]:
     used = {i for m in orders["chain"]["menus"] for i in m["recipe"]}
     items = []
     picked = _pick(prices, used)
@@ -110,7 +110,7 @@ def snapshot(prices: dict, orders: dict, forecast: dict, health: dict) -> dict[s
             "label": i["label"], "basis": i["basis"], "level": i["level"], "change": i["change"],
             "today": i["today"], "usual": i["usual"], "series": i["series"], "volume": i.get("volume"),
             "market": {"name": top["name"], "share": top["share"]} if top else None,
-            "menu": _menu(orders, i["label"]), "order": _order(orders, i["label"]),
+            "menu": _menu(orders, i["label"]), "order": _order(orders, i["label"]) if show_orders else None,
         })
     return {
         "generated_at": prices["generated_at"], "today": orders["today"], "fictional": True,
@@ -118,6 +118,8 @@ def snapshot(prices: dict, orders: dict, forecast: dict, health: dict) -> dict[s
         "min_usual_days": prices["method"]["min_usual_days"],
         "rules": {k: orders["rules"][k] for k in ("propose_hour", "deadline_hour")}, "markup": orders["chain"]["markup"],
         "items": items, "absent": [i["label"] for i in prices["items"] if i["watch"] and i["label"] in used and i["label"] not in names],
-        "approval": _approval(orders), "glance": advice.glance(picked, orders, forecast, health),
-        "issues": advice.issues(picked, money, orders, forecast, health), "advice": advice.advice(picked, money, orders, forecast),
+        "approval": _approval(orders) if show_orders else None,
+        "glance": advice.glance(picked, orders, forecast, health, show_orders),
+        "issues": advice.issues(picked, money, orders, forecast, health, show_orders),
+        "advice": advice.advice(picked, money, orders, forecast, show_orders),
     }

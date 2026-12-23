@@ -3,7 +3,7 @@
 import json
 import re
 
-from auctionradar import cli, db
+from auctionradar import cli, db, site
 from auctionradar.collect import Collector, make_client
 from auctionradar.ops import health, snapshot
 from auctionradar.runner import Runner
@@ -78,7 +78,11 @@ def test_export_and_swap(fake, conn, settings, clock, tmp_path):
         html = (out / page).read_text()
         assert "Content-Security-Policy" in html and "script-src 'self'" in html and 'name="ar-cadence" content="60"' in html
         assert '<script src="common.js" defer></script>' in html and f'<script src="{script}" defer></script>' in html
-        assert 'href="./"' in html and 'href="forecast.html"' in html and 'href="orders.html"' in html  # 화면을 오가는 탭
+        assert 'href="./"' in html and 'href="forecast.html"' in html  # 화면을 오가는 탭
+        assert "<!--orders" not in html and "<!--/orders" not in html
+        if page != "orders.html":
+            assert "orders.html" not in html and "발주" not in html  # 숨긴 동안에는 링크도 말도 없다
+        assert 'id="cases-open"' in html and 'src="cases.js"' in html  # ? 활용 사례 창
         assert 'href="ops.html"' in html and 'href="explain.html"' in html and 'href="prices.html"' in html
         assert html.index('id="updated"') < html.index('id="status"') < html.index("<main")  # 상태 글은 화면 데이터 시각 바로 아래
     # 발주 화면: 공개는 읽기만(data-admin="0"), 관리자 화면은 같은 틀에서 경로·탭만 바꾼다
@@ -165,3 +169,22 @@ def test_cli_site(tmp_path, clock, capsys):
 
 def data_health(out):
     return json.loads((out / "data" / "ops.json").read_text())["health"]
+
+
+def test_orders_shown_again(monkeypatch):
+    """발주를 다시 드러내면 탭과 첫 화면의 두 단계, 해설의 초안 자리가 돌아온다."""
+    monkeypatch.setattr(site, "SHOW_ORDERS", True)
+    for page in ("index.html", "prices.html", "forecast.html", "explain.html", "ops.html"):
+        html = site.page_html(60, page)
+        assert '<a href="orders.html">발주</a>' in html and "<!--" not in html
+    assert 'id="s-order"' in site.page_html(60, "index.html") and 'id="x-stores"' in site.page_html(60, "explain.html")
+
+
+def test_case_images():
+    """사례 창이 부르는 그림이 모두 있고, 내보내는 목록과 같다."""
+    js = (site.STATIC_DIR / "cases.js").read_text(encoding="utf-8")
+    used = set(re.findall(r'img: "([^"]+)"', js))
+    assert used == set(site.CASE_IMAGES)
+    for n in used:
+        b = (site.STATIC_DIR / n).read_bytes()
+        assert b[:4] == b"RIFF" and b[8:12] == b"WEBP" and 5_000 < len(b) < 200_000
