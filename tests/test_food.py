@@ -299,3 +299,12 @@ def test_stale_survey_is_hidden(fake, conn, small, clock):
     collector(fake, conn, small, clock).food.poll_survey()
     s = food.snapshot(conn, int(clock.t))
     assert s["fish"]["items"] and s["meat"]["survey"] == {"day": None, "items": []}
+
+
+def test_usual_ignores_old_and_tiny_days(conn, clock):
+    """한 달 전을 먼저 채우는 동안에도, 평소는 최근 두 주의 보통 규모인 날로만 낸다."""
+    for back, price, n in ((30, 90000, 3000), (29, 90000, 3000), (28, 90000, 3000), (4, 20000, 3000), (3, 21000, 3000), (2, 99999, 60)):
+        conn.execute("INSERT INTO meat_official VALUES (?, 'meat:hanwoo', ?, ?)", (shift_day(DAY, -back), price, n))
+    assert item(food.snapshot(conn, int(clock.t)), "meat:hanwoo")["usual"] is None
+    conn.execute("INSERT INTO meat_official VALUES (?, 'meat:hanwoo', 22000, 3000)", (shift_day(DAY, -1),))
+    assert item(food.snapshot(conn, int(clock.t)), "meat:hanwoo")["usual"]["price"] == 21000

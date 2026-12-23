@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from collections import defaultdict
 from collections.abc import Callable, Iterable
@@ -30,7 +31,7 @@ from .db import num
 from .ekape import EkapeClient
 from .prices import _quantile, _r, _sigma, _wavg, basis_of, classify
 from .timeutil import KST, kst_day, shift_day
-from .trend import BASE_FROM, BASE_TO
+from .trend import BASE_FROM, BASE_TO, MIN_DAY_SHARE
 
 KINDS = ("cattle", "pig")
 MAX_PAGES = 250  # 하루치를 받다 끝없이 돌지 않게
@@ -39,8 +40,9 @@ DAY_COST = 350  # 소의 하루치 낙찰을 받는 데 남겨 둘 호출(많은
 MISS_OK = 0.02  # 이만큼까지 빠진 날은 다 받은 날로 친다
 OFFICIAL_PER_RUN = 10
 SUMMARY_DAYS = 7  # 시장별 경매시황에 값이 남아 있는 날 (2026-12-23 확인)
-META_OFFICIAL = "meat_official_day"
-NOT_GRADE = ("평균", "합계", "전체", "소계", "제외", "모돈", "등외")  # 다른 줄을 합친 줄과, 하루 평균에서 빼는 등외
+META_OFFICIAL = "meat_official_day2"  # 세는 방법이 바뀌면 이름을 바꿔 다시 받는다
+GRADE = re.compile(r"(1\+\+|1\+|1|2|3)(등급)?")  # 품질 등급 줄만. 평균·등외제외·육량등급처럼 같은 마리를 다시 세는 줄과 등외는 뺀다
+USUAL_WITHIN = 14  # 평소는 이 안의 날로만 낸다(달력 일). 지난날을 띄엄띄엄 채우는 동안 한 달 전 값이 섞이지 않게
 WHOLE = "closed = 1 AND last_full_at IS NOT NULL"  # 끝까지 받은 날. 나머지 날의 평균은 지난 값으로 쓰지 않는다
 READ_DAYS = 60  # 화면이 읽는 지난 날(달력 일)
 DAY_DONE_HOUR = 17  # 이 시각이 지나야 그날 경매가 다 모였다고 본다(가장 늦은 제주 돼지가 16시에 끝난다)
@@ -80,9 +82,10 @@ def _heads(pairs: Iterable[tuple[float | None, float | None]]) -> tuple[float, i
 
 
 def grade_avg(rows: list[dict]) -> tuple[float, int]:
-    """등급별 경락가격 → 전국 평균과 마릿수. 등급 줄만 세고, 성별을 합친 줄이 따로 있으면 그 줄만 쓴다."""
+    """등급별 경락가격 → 전국 평균과 마릿수. 품질 등급 줄만 세고(없으면 1++A처럼 육량까지 나눈 줄), 성별을 합친 줄이 따로 있으면 그 줄만 쓴다."""
     name = lambda r, k: str(r.get(k) or "").strip()  # noqa: E731
-    rows = [r for r in rows if name(r, "gradeNm") and not any(w in name(r, "gradeNm") for w in NOT_GRADE) and name(r, "judgeBreedNm") in ("", "한우")]
+    rows = [r for r in rows if name(r, "judgeBreedNm") in ("", "한우")]
+    rows = [r for r in rows if GRADE.fullmatch(name(r, "gradeNm"))] or [r for r in rows if GRADE.fullmatch(grade_of(name(r, "gradeNm")))]
     both = [r for r in rows if name(r, "judgeSexNm") in ("", "전체")]
     return _heads((num(r.get("CTotAmt")), num(r.get("CTotCnt"))) for r in both or rows)
 
@@ -391,7 +394,8 @@ def _meat(conn: sqlite3.Connection, now: int) -> dict:
     def build(key: str, label: str, kind: str) -> dict:
         past = hist[key]
         series = [{"d": d, "p": _r(p), "src": src, "n": n} for d, (p, _, n, src) in past.items() if n >= prices.MIN_TODAY_TRADES][-prices.SERIES_DAYS:]
-        base_days = series[-prices.USUAL_DAYS:]
+        few = median(x["n"] for x in series) * MIN_DAY_SHARE if series else 0  # 몇십 마리만 열린 날은 값이 크게 튄다
+        base_days = [x for x in series if x["n"] >= few and x["d"] >= shift_day(anchor, -USUAL_WITHIN)][-prices.USUAL_DAYS:]
         usual = None
         if len(base_days) >= prices.MIN_USUAL_DAYS:
             usual = {"price": _r(median(x["p"] for x in base_days)), "days": len(base_days), "from": base_days[0]["d"], "to": base_days[-1]["d"]}

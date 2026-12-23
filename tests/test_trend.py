@@ -99,6 +99,9 @@ def test_grade_avg_counts_each_head_once():
     sexes = [grade("1+", 6000, 40, judgeSexNm="암"), grade("1+", 6000, 60, judgeSexNm="거세")]
     assert food.grade_avg(sexes) == (6000.0, 100)
     assert food.grade_avg([*sexes, grade("1+", 6000, 100, judgeSexNm="전체")]) == (6000.0, 100)  # 합친 줄이 있으면 그 줄만
+    yields = [grade("1++", 24000, 10), grade("1++(9)", 26000, 4), grade("2", 18000, 10), grade("A", 20000, 12), grade("B", 22000, 8)]
+    assert food.grade_avg(yields) == (21000.0, 20)  # 육량등급·근내지방 줄은 같은 소를 다시 센 것
+    assert food.grade_avg([grade("1++A", 24000, 5), grade("1++B", 22000, 5)]) == (23000.0, 10)
     assert food.grade_avg([grade("2B", 9000, 10, judgeBreedNm="육우")]) == (0.0, 0)
 
 
