@@ -176,8 +176,9 @@ def _param_text(api: str, raw: str) -> str:
     if p.get(_MKT):
         bits.append(f"시장 {p[_MKT]}")
     if api.startswith("meat."):
-        d = str(p.get("auctDate") or "")
-        return f"{d[:4]}-{d[4:6]}-{d[6:]} · {'소' if api.endswith('cattle') else '돼지'} · {p.get('startNo')}~{p.get('endNo')}번"
+        d = str(p.get("auctDate") or p.get("startYmd") or "")
+        rng = f"{p['startNo']}~{p.get('endNo')}번" if p.get("startNo") else "하루 평균"
+        return f"{d[:4]}-{d[4:6]}-{d[6:]} · {'소' if 'cattle' in api else '돼지' if 'pig' in api else '시장별'} · {rng}"
     if _group(api) == "codes":
         bits.append(api)
     if p.get("pageNo") is not None:

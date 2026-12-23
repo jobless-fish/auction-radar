@@ -292,3 +292,10 @@ def test_same_name_items_carry_size_in_hangul(fake, conn, small, clock):
     fake.recent = [survey("갈치", 29000, ww1=29000, grd="01", grd_nm="大"), survey("갈치", 24000, ww1=24000, grd="02", grd_nm="中")]
     collector(fake, conn, small, clock).food.poll_survey()
     assert sorted(i["label"] for i in food.snapshot(conn, int(clock.t))["fish"]["items"]) == ["갈치 국산(냉장) 대", "갈치 국산(냉장) 중"]
+
+
+def test_stale_survey_is_hidden(fake, conn, small, clock):
+    fake.recent = [survey("굴", 100), survey("쇠고기", 30000, ymd="20220401", ctgry="500")]
+    collector(fake, conn, small, clock).food.poll_survey()
+    s = food.snapshot(conn, int(clock.t))
+    assert s["fish"]["items"] and s["meat"]["survey"] == {"day": None, "items": []}

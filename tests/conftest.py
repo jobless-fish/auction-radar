@@ -139,6 +139,7 @@ class FakeKat:
         self.meat: dict[tuple[str, str], list[dict]] = {}  # (cattle|pig, 날짜) → 낙찰된 순서
         self.meat_cap: int | dict | None = None  # 한 번에 주는 행 상한 흉내
         self.meat_summary: dict[str, list[dict]] = {}  # 날짜 → 시장별 하루 평균
+        self.meat_grades: dict[tuple[str, str], list[dict]] = {}  # ("cattle"|"pigGrade", 날짜) → 등급별 경락가격
         self.meat_error: httpx.Response | None = None
         self.recent: list[dict] = []  # 도·소매 조사가격
         self.calls: list[tuple[str, dict]] = []
@@ -169,6 +170,10 @@ class FakeKat:
             a, b = int(q["startNo"]), int(q["endNo"])
             cut = rows_[a - 1:b][:cap]
             return ekape_xml([{**r, "auctRank": str(a + i)} for i, r in enumerate(cut)])
+        if "/service/user/grade/auct/" in request.url.path:
+            d = q["startYmd"]
+            assert d == q["endYmd"]  # 여러 날을 물으면 합쳐 줄 수 있다
+            return ekape_xml(self.meat_grades.get((request.url.path.rsplit("/", 1)[-1], f"{d[:4]}-{d[4:6]}-{d[6:]}"), []))
         if request.url.path.endswith("/service/user/grade/liveauct"):
             d = q["auctDate"]
             return ekape_xml(self.meat_summary.get(f"{d[:4]}-{d[4:6]}-{d[6:]}", []))

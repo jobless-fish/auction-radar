@@ -27,6 +27,8 @@ EKAPE_PATHS: dict[str, str] = {
     "summary": "/liveauct",
     "cattle": "/liveauct/cattle",
     "pig": "/liveauct/pig",
+    "cattle_day": "/auct/cattle",  # 기간별 등급별 경락가격. 여러 날을 물으면 합쳐 줄 수 있어 하루씩 묻는다
+    "pig_day": "/auct/pigGrade",
 }
 
 

@@ -6,7 +6,7 @@
   이미 가진 낙찰이 나오면 멈춘다(증분). 늦게 끼어든 낙찰은 전체를 다시 받아 채운다.
 - 돼지는 한 번에 1,000마리까지 주지만 소는 얼마를 요청해도 10마리씩 준다(2026-12-23 확인). 하루 3,000마리가 넘는 날이
   있어 전체를 다시 받을 수 없다. 돼지는 두 시간마다 전체를 맞추고, 소는 가진 수 다음 번호부터 끝까지 받는다(_tail). 끝까지 받은 날은 닫고(closed) 다시 부르지 않는다.
-- 지난날은 작업마다 하루씩 거슬러 채운다. 소는 낙찰 대신 평가원의 시장별 하루 평균(하루에 호출 1번)을 쓴다.
+- 지난날은 평가원의 등급별 경락가격(전국 하루 평균, 하루에 축종마다 호출 1번)으로 먼저 채운다. 돼지는 낙찰을 다 받은 날부터 낙찰 값으로 바꾼다.
 - 값이 0인 행은 유찰로 보고 시세에서 뺀다. 돼지 평균은 탕박만, 등외를 빼고 낸다(다봄 화면과 같은 기준).
 
 수산물 = 한국농수산식품유통공사 도·소매 조사가격. 하루 한 번 조사한 평균이라 경매도 실시간도 아니다.
@@ -18,18 +18,19 @@ from __future__ import annotations
 
 import sqlite3
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from statistics import median
 
 from . import db, prices
-from .api import KatClient
+from .api import ApiError, KatClient
 from .config import Settings
 from .db import num
 from .ekape import EkapeClient
 from .prices import _quantile, _r, _sigma, _wavg, basis_of, classify
 from .timeutil import KST, kst_day, shift_day
+from .trend import BASE_FROM, BASE_TO
 
 KINDS = ("cattle", "pig")
 MAX_PAGES = 250  # 하루치를 받다 끝없이 돌지 않게
@@ -37,11 +38,15 @@ SMALL_PAGE = 100  # 한 번에 이보다 적게 주면 끝까지 받기에 호�
 DAY_COST = 350  # 소의 하루치 낙찰을 받는 데 남겨 둘 호출(많은 날 3,500마리를 10마리씩)
 MISS_OK = 0.02  # 이만큼까지 빠진 날은 다 받은 날로 친다
 OFFICIAL_PER_RUN = 10
+SUMMARY_DAYS = 7  # 시장별 경매시황에 값이 남아 있는 날 (2026-12-23 확인)
+META_OFFICIAL = "meat_official_day"
+NOT_GRADE = ("평균", "합계", "전체", "소계", "제외", "모돈", "등외")  # 다른 줄을 합친 줄과, 하루 평균에서 빼는 등외
 WHOLE = "closed = 1 AND last_full_at IS NOT NULL"  # 끝까지 받은 날. 나머지 날의 평균은 지난 값으로 쓰지 않는다
 READ_DAYS = 60  # 화면이 읽는 지난 날(달력 일)
 DAY_DONE_HOUR = 17  # 이 시각이 지나야 그날 경매가 다 모였다고 본다(가장 늦은 제주 돼지가 16시에 끝난다)
 SURVEY_CTGRY = {"600": "fish", "500": "meat"}  # 부류: 수산물, 축산물
 SURVEY_SERIES = 28
+SURVEY_STALE = 30  # 가장 새 조사일이 이보다 오래되면 보이지 않는다
 HANJA = {"大": "대", "中": "중", "小": "소"}  # 조사가격의 크기 표기
 WHOLESALE = "02"  # 구분 코드: 중도매
 
@@ -65,6 +70,21 @@ def grade_of(raw: object) -> str:
     """'1++A' → '1++' (뒤의 A·B·C는 고기 양 등급). 모르는 말은 그대로."""
     g = str(raw or "").strip()
     return g[:-1] if len(g) > 1 and g[-1] in "ABC" and g[0].isdigit() else g
+
+
+def _heads(pairs: Iterable[tuple[float | None, float | None]]) -> tuple[float, int]:
+    """(평균, 마릿수)들을 마릿수로 가중한 평균과 합."""
+    ok = [(p, n) for p, n in pairs if p and n and p > 0 and n > 0]
+    total = sum(n for _, n in ok)
+    return (sum(p * n for p, n in ok) / total, int(total)) if total else (0.0, 0)
+
+
+def grade_avg(rows: list[dict]) -> tuple[float, int]:
+    """등급별 경락가격 → 전국 평균과 마릿수. 등급 줄만 세고, 성별을 합친 줄이 따로 있으면 그 줄만 쓴다."""
+    name = lambda r, k: str(r.get(k) or "").strip()  # noqa: E731
+    rows = [r for r in rows if name(r, "gradeNm") and not any(w in name(r, "gradeNm") for w in NOT_GRADE) and name(r, "judgeBreedNm") in ("", "한우")]
+    both = [r for r in rows if name(r, "judgeSexNm") in ("", "전체")]
+    return _heads((num(r.get("CTotAmt")), num(r.get("CTotCnt"))) for r in both or rows)
 
 
 def _at(day: str, hhmm: object) -> int | None:
@@ -215,7 +235,7 @@ class FoodCollector:
         now = self._now()
         today = kst_day(now)
         hour = datetime.fromtimestamp(now, KST).hour
-        parts = []
+        parts = [t for t in (self._fill_official(today),) if t]
         if self.s.meat_from_h <= hour < self.s.meat_until_h:
             for kind in KINDS:
                 name = "소" if kind == "cattle" else "돼지"
@@ -236,7 +256,7 @@ class FoodCollector:
                 parts.append(f"{name} 새 낙찰 {r.new:,}/오늘 {self._count(kind, today):,}{' (전체 맞춤)' if full else ''}")
         else:
             parts.append("경매 시간 밖")
-        parts += [t for t in (self._fill_official(today), self._backfill(today)) if t]
+        parts += [t for t in (self._backfill(today),) if t]
         return " · ".join(parts)
 
     def _backfill(self, today: str) -> str:
@@ -263,31 +283,47 @@ class FoodCollector:
         return ""
 
     def _fill_official(self, today: str) -> str:
-        """지난날의 하루 평균을 먼저 채운다. 하루에 호출 한 번이라 실시간 몫을 거의 쓰지 않고, 첫 화면의 한 달 흐름이 여기서 나온다."""
+        """지난날의 하루 평균을 채운다. 하루에 두세 번이면 되어 실시간 몫을 거의 쓰지 않고, 첫 화면의 한 달 흐름이 여기서 나온다.
+        한 달 전 무렵이 있어야 선을 그릴 수 있어 그 며칠을 맨 먼저 받는다."""
+        if db.get_meta(self.conn, META_OFFICIAL) != today:  # 하루 한 번: 값이 늦게 올라온 최근 날을 다시 묻는다
+            if db.get_meta(self.conn, META_OFFICIAL) is None:
+                self.conn.execute("DELETE FROM meat_official")  # 전국 합계 줄까지 더해 마릿수가 두 배이던 예전 값
+            self.conn.execute("DELETE FROM meat_official WHERE n = 0 AND trd_date >= ?", (shift_day(today, -3),))
+            db.set_meta(self.conn, META_OFFICIAL, today)
         have = {r[0] for r in self.conn.execute("SELECT trd_date FROM meat_official WHERE item = 'meat:pig'")}
-        todo = [d for b in range(1, self.s.meat_backfill_days + 1) if (d := shift_day(today, -b)) not in have][:OFFICIAL_PER_RUN]
+        want = [d for b in range(1, self.s.meat_backfill_days + 1) if (d := shift_day(today, -b)) not in have]
+        first = [d for d in want if shift_day(today, -BASE_FROM) <= d <= shift_day(today, -BASE_TO)]
+        todo = (first or want)[:OFFICIAL_PER_RUN]
         used = self.conn.execute("SELECT COUNT(*) FROM calls WHERE kst_day = ? AND api LIKE 'meat.%'", (today,)).fetchone()[0]
-        if not todo or used + len(todo) + 100 > self.s.meat_daily_budget:
+        if not todo or used + 3 * len(todo) + (0 if first else 100) > self.s.meat_daily_budget:
             return ""
-        n = sum(self._official(d) for d in todo)
+        n = 0
+        for done, d in enumerate(todo):
+            try:
+                n += self._official(d, today)
+            except ApiError as e:  # 지난날을 못 받아도 오늘 낙찰은 계속 받는다
+                return f"지난날 하루 평균 {done}일 채우고 멈춤 ({e.kind})"
         return f"지난날 하루 평균 {len(todo)}일({todo[-1][5:]}까지) {n:,}마리 채움"
 
-    def _official(self, day: str) -> int:
-        """한 번 호출로 오는 시장별 하루 평균을 마릿수로 가중한다. 등급별 값과 무게는 없다. 돼지는 탕박."""
-        rows = self.ek.fetch("summary", auctDate=day.replace("-", ""))  # type: ignore[union-attr]
-        total = 0
-        out = []
-        for key, name in (("meat:hanwoo", "hanwoo"), ("meat:yukwoo", "yukwoo"), ("meat:pig", "skinY")):
-            amt = cnt = 0.0
-            for r in rows:
-                p, c = num(r.get(f"{name}AuctAmt")) or 0, num(r.get(f"{name}AuctCnt")) or num(r.get(f"{name}AuctexpectCnt")) or 0
-                if p > 0 and c > 0 and _date(r.get("auctDate")) in (day, None):
-                    amt, cnt = amt + p * c, cnt + c
-            total += int(cnt)
-            out.append((day, key, amt / cnt if cnt else 0.0, int(cnt)))  # 쉬는 날도 0으로 남겨 다시 묻지 않는다
-        self.conn.executemany("INSERT OR REPLACE INTO meat_official VALUES (?, ?, ?, ?)", out)
+    def _official(self, day: str, today: str) -> int:
+        """등급별 전국 평균(CTot)을 마릿수로 가중한다. 돼지는 탕박. 무게와 등급별 값은 쓰지 않는다.
+        시장별 경매시황은 최근 며칠만 값이 있어, 그 날들의 육우와 아직 안 올라온 값에 쓴다."""
+        ymd = day.replace("-", "")
+        span = {"startYmd": ymd, "endYmd": ymd}
+        fetch = self.ek.fetch  # type: ignore[union-attr]
+        got = {
+            "meat:hanwoo": grade_avg(fetch("cattle_day", **span, breedCd="024001", defectIncludeYn="Y")),
+            "meat:pig": grade_avg(fetch("pig_day", **span, skinYn="Y", egradeExceptYn="Y")),
+        }
+        if day >= shift_day(today, -SUMMARY_DAYS):
+            rows = [r for r in fetch("summary", auctDate=ymd) if str(r.get("abattCode") or "") != "9999" and _date(r.get("auctDate")) in (day, None)]
+            for key, name in (("meat:hanwoo", "hanwoo"), ("meat:yukwoo", "yukwoo"), ("meat:pig", "skinY")):
+                if not got.get(key, (0, 0))[1]:
+                    got[key] = _heads((num(r.get(f"{name}AuctAmt")), num(r.get(f"{name}AuctCnt")) or num(r.get(f"{name}AuctexpectCnt"))) for r in rows)
+        # 쉬는 날도 0으로 남겨 다시 묻지 않는다
+        self.conn.executemany("INSERT OR REPLACE INTO meat_official VALUES (?, ?, ?, ?)", [(day, k, p, n) for k, (p, n) in got.items()])
         self.conn.commit()
-        return total
+        return sum(n for _, n in got.values())
 
     # ---- 조사가격 -------------------------------------------------------------
     def poll_survey(self) -> str:
@@ -418,12 +454,12 @@ def _unit(unit: str, size: float | None) -> tuple[str, float]:
     return (unit or "개") if size == 1 else f"{size:g}{unit}", 1.0
 
 
-def _survey(conn: sqlite3.Connection, want: str) -> dict:
+def _survey(conn: sqlite3.Connection, want: str, now: int) -> dict:
     codes = [c for c, g in SURVEY_CTGRY.items() if g == want]
     marks = ", ".join("?" * len(codes))
     day = conn.execute(f"SELECT MAX(exmn_date) FROM survey_prices WHERE ctgry_cd IN ({marks})", codes).fetchone()[0]
-    if not day:
-        return {"day": None, "items": []}
+    if not day or day < shift_day(kst_day(now), -SURVEY_STALE):
+        return {"day": None, "items": []}  # 자료가 끊긴 부류(축산물은 2022년 값에 멈춰 있다)를 오늘 시세처럼 보이지 않는다
     groups: dict[tuple, dict[str, list[sqlite3.Row]]] = defaultdict(lambda: defaultdict(list))
     for r in conn.execute(f"SELECT * FROM survey_prices WHERE ctgry_cd IN ({marks}) AND exmn_date >= ? ORDER BY exmn_date", (*codes, shift_day(day, -READ_DAYS))):
         groups[(r["item_cd"], r["vrty_cd"], r["grd_cd"])][r["se_cd"]].append(r)
@@ -463,7 +499,7 @@ def _survey(conn: sqlite3.Connection, want: str) -> dict:
 
 
 def snapshot(conn: sqlite3.Connection, now: int) -> dict:
-    meat, fish, retail = _meat(conn, now), _survey(conn, "fish"), _survey(conn, "meat")
+    meat, fish, retail = _meat(conn, now), _survey(conn, "fish", now), _survey(conn, "meat", now)
     up = lambda items, lv: [i["label"] for i in items if i["level"] in lv]  # noqa: E731
     meat["survey"] = retail
     fish["up"], fish["down"] = up(fish["items"], ("up", "spike_up")), up(fish["items"], ("down", "spike_down"))

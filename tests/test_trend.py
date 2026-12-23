@@ -89,17 +89,49 @@ def test_nothing_collected_yet():
     assert t["fields"] == [] and t["mids"] == [] and len(t["missing"]) == 4
 
 
-def test_official_month_filled_first_with_one_call_a_day(fake, conn, settings, clock):
+def grade(name, price, n, **kw):
+    return {"gradeNm": name, "CTotAmt": str(price), "CTotCnt": str(n), **kw}
+
+
+def test_grade_avg_counts_each_head_once():
+    rows = [grade("1+", 6000, 100), grade("1", 5000, 300), grade("등외", 2000, 50), grade("평균", 5100, 450), grade("등외제외", 5250, 400), grade("2", "", "")]
+    assert food.grade_avg(rows) == (5250.0, 400)
+    sexes = [grade("1+", 6000, 40, judgeSexNm="암"), grade("1+", 6000, 60, judgeSexNm="거세")]
+    assert food.grade_avg(sexes) == (6000.0, 100)
+    assert food.grade_avg([*sexes, grade("1+", 6000, 100, judgeSexNm="전체")]) == (6000.0, 100)  # 합친 줄이 있으면 그 줄만
+    assert food.grade_avg([grade("2B", 9000, 10, judgeBreedNm="육우")]) == (0.0, 0)
+
+
+def test_official_month_starts_from_a_month_ago(fake, conn, settings, clock):
     from auctionradar.collect import Collector, make_client, make_ekape
     from conftest import KEY
+    conn.execute("INSERT INTO meat_official VALUES ('2026-12-10', 'meat:pig', 5000, 9999)")  # 합계 줄까지 센 예전 값
     for b in range(1, 46):
-        d = shift_day("2026-12-16", -b)
-        fake.meat_summary[d] = [{"auctDate": d.replace("-", "."), "hanwooAuctAmt": "20000", "hanwooAuctCnt": "30", "skinYAuctAmt": "5000", "skinYAuctCnt": "90"}]
+        d = shift_day(DAY, -b)
+        fake.meat_grades["cattle", d] = [grade("1+B", 20000, 30, judgeBreedNm="한우")]
+        fake.meat_grades["pigGrade", d] = [grade("1", 5000, 90)]
+        fake.meat_summary[d] = [{"abattCode": c, "auctDate": d.replace("-", "."), "yukwooAuctAmt": "12000", "yukwooAuctCnt": "8"} for c in ("0302", "9999")]
     client = make_client(KEY, conn, settings, transport=fake.transport(), sleep=lambda x: None, now=clock)
     c = Collector(conn, client, settings, clock, make_ekape(KEY, conn, settings, transport=fake.transport(), now=clock))
+    c.food.poll_meat()
+    days = {r[0] for r in conn.execute("SELECT DISTINCT trd_date FROM meat_official")}
+    assert days == {shift_day(DAY, -b) for b in range(28, 33)}
     for _ in range(6):
         c.food.poll_meat()
-    assert sum(p.endswith("/grade/liveauct") for p, _ in fake.calls) == 45
+    assert sum("/grade/auct/" in p for p, _ in fake.calls) == 90 and sum(p.endswith("/grade/liveauct") for p, _ in fake.calls) == 7
     s = food.snapshot(conn, int(clock.t))
-    pig = next(i for i in s["meat"]["items"] if i["key"] == "meat:pig")
-    assert len(pig["series"]) == 28 and pig["series"][0]["src"] == "official"
+    by = {i["key"]: i["series"] for i in s["meat"]["items"]}
+    assert len(by["meat:pig"]) == 28 and by["meat:pig"][0]["src"] == "official" and by["meat:hanwoo"][-1]["n"] == 30
+    assert by["meat:yukwoo"][-1]["n"] == 8  # 전국 합계 줄(9999)은 세지 않는다
+
+
+def test_official_failure_does_not_stop_live(fake, conn, settings, clock, monkeypatch):
+    from auctionradar.api import ApiError
+    from auctionradar.collect import Collector, make_client, make_ekape
+    from conftest import KEY, carcass
+    fake.meat["pig", DAY] = [carcass(1, "0900", 5000, day=DAY, kind="pig", grade="1", weight=90)]
+    client = make_client(KEY, conn, settings, transport=fake.transport(), sleep=lambda x: None, now=clock)
+    c = Collector(conn, client, settings, clock, make_ekape(KEY, conn, settings, transport=fake.transport(), now=clock))
+    monkeypatch.setattr(c.food, "_official", lambda *a: (_ for _ in ()).throw(ApiError("server", "99", "x")))
+    text = c.food.poll_meat()
+    assert "멈춤 (server)" in text and "돼지 새 낙찰 1" in text
