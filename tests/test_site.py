@@ -21,7 +21,10 @@ def test_health_levels():
     assert health(None, 1000)["level"] == "down"
     assert health(runner_status(), 1030) == {"level": "ok", "text": "정상 수집 중"}
     assert "응답 없음" in health(runner_status(), 1000 + 301)["text"]
-    assert health(runner_status(state="stopped"), 1001)["level"] == "down"
+    assert health(runner_status(state="stopped"), 1001) == {"level": "warn", "text": "수집기 다시 켜는 중 (새 버전 반영)"}
+    assert health(runner_status(state="stopped"), 1200)["level"] == "down"
+    spent = runner_status(state="backoff", jobs=[{"name": "meat", "label": "소·돼지 경매", "streak": 4, "last_error_kind": "budget"}])
+    assert health(spent, 1001)["text"] == "소·돼지 경매: 오늘 호출 몫을 다 써 0시 5분에 이어 받음"
     assert health(runner_status(state="nokey", message="인증키가 없습니다"), 1001)["text"] == "인증키가 없습니다"
     warn = health(runner_status(state="backoff", jobs=[{"name": "realtime", "streak": 3, "last_error_kind": "upstream"}]), 1001)
     assert warn["level"] == "warn" and "3회 연속 실패" in warn["text"] and "기관 서버 무응답" in warn["text"]

@@ -37,6 +37,8 @@ def _group(api: str) -> str:
 def _kst_hour(epoch: int) -> int:
     return ((epoch + 9 * 3600) // 3600) % 24
 
+RESTART_S = 180  # 멈춘 지 이보다 짧으면 다시 켜는 중으로 본다. 넘기면 정말 멈춘 것이다
+
 
 def health(runner: dict | None, now: int) -> dict:
     """level: ok | warn | down, text: 한 줄 설명"""
@@ -44,6 +46,8 @@ def health(runner: dict | None, now: int) -> dict:
         return {"level": "down", "text": "수집기가 아직 상태를 남기지 않았습니다"}
     age = now - int(runner.get("updated_at") or 0)
     state = runner.get("state")
+    if state == "stopped" and age < RESTART_S:  # 새 버전을 올리면 1분쯤 껐다 켠다
+        return {"level": "warn", "text": "수집기 다시 켜는 중 (새 버전 반영)"}
     if state == "stopped":
         return {"level": "down", "text": "수집기 멈춤 (서비스 종료)"}
     if age > STALE_HEARTBEAT_S:
