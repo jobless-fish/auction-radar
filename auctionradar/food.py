@@ -4,8 +4,8 @@
 - 값은 부위가 아니라 지육(도축해 머리·내장 등을 뺀 몸통) 1kg 값이다. 하루 값은 무게로 가중한 평균이다.
 - API는 새 낙찰부터 번호(auctRank)를 매겨 준다. startNo·endNo는 그 번호 범위다. 그래서 1번부터 받다가
   이미 가진 낙찰이 나오면 멈춘다(증분). 늦게 끼어든 낙찰은 전체를 다시 받아 채운다.
-- 돼지는 한 번에 1,000마리까지 주지만 소는 얼마를 요청해도 10마리씩 준다(2026-12-23 확인). 그래서 돼지는
-  두 시간마다, 소는 경매가 끝난 뒤 한 번만 전체를 맞춘다. 끝까지 받은 날은 닫고(closed) 다시 부르지 않는다.
+- 돼지는 한 번에 1,000마리까지 주지만 소는 얼마를 요청해도 10마리씩 준다(2026-12-23 확인). 하루 3,000마리가 넘는 날이
+  있어 전체를 다시 받을 수 없다. 돼지는 두 시간마다 전체를 맞추고, 소는 가진 수 다음 번호부터 끝까지 받는다(_tail). 끝까지 받은 날은 닫고(closed) 다시 부르지 않는다.
 - 지난날은 작업마다 하루씩 거슬러 채운다. 소는 낙찰 대신 평가원의 시장별 하루 평균(하루에 호출 1번)을 쓴다.
 - 값이 0인 행은 유찰로 보고 시세에서 뺀다. 돼지 평균은 탕박만, 등외를 빼고 낸다(다봄 화면과 같은 기준).
 
@@ -34,7 +34,8 @@ from .timeutil import KST, kst_day, shift_day
 KINDS = ("cattle", "pig")
 MAX_PAGES = 250  # 하루치를 받다 끝없이 돌지 않게
 SMALL_PAGE = 100  # 한 번에 이보다 적게 주면 끝까지 받기에 호출이 많이 든다
-FULL_COST = 180  # 마감 뒤 그날을 끝까지 다시 받는 데 남겨 둘 호출(소 10마리씩 1,500마리 + 여유)
+DAY_COST = 350  # 소의 하루치 낙찰을 받는 데 남겨 둘 호출(많은 날 3,500마리를 10마리씩)
+MISS_OK = 0.02  # 이만큼까지 빠진 날은 다 받은 날로 친다
 WHOLE = "closed = 1 AND last_full_at IS NOT NULL"  # 끝까지 받은 날. 나머지 날의 평균은 지난 값으로 쓰지 않는다
 READ_DAYS = 60  # 화면이 읽는 지난 날(달력 일)
 DAY_DONE_HOUR = 17  # 이 시각이 지나야 그날 경매가 다 모였다고 본다(가장 늦은 제주 돼지가 16시에 끝난다)
@@ -160,6 +161,27 @@ class FoodCollector:
         self.conn.commit()
         return out
 
+    def _tail(self, kind: str, day: str) -> int:
+        """새 낙찰이 1번이라, 앞서 못 받은 이른 낙찰은 '가진 수 + 1'번부터 있다. 거기부터 끝까지 받고, 끝 번호와 가진 수를 견준다."""
+        now = int(self._now())
+        size = self.s.meat_poll_size
+        had = have = self._count(kind, day)
+        at = have + 1
+        whole = False
+        for _ in range(MAX_PAGES):
+            got = self.ek.fetch(kind, auctDate=day.replace("-", ""), startNo=str(at), endNo=str(at + size - 1))  # type: ignore[union-attr]
+            if not got:
+                have = self._count(kind, day)
+                whole = at - 1 - have <= (at - 1) * MISS_OK
+                break
+            self._store([r for r in (meat_row(kind, g) for g in got) if r and r["trd_date"] == day], now)
+            at += len(got)
+        self._rollup(kind, day)
+        self.conn.execute("UPDATE meat_state SET rows = ?, last_full_at = CASE WHEN ? THEN ? ELSE NULL END WHERE trd_date = ? AND kind = ?",
+                          (self._count(kind, day), whole, now, day, kind))
+        self.conn.commit()
+        return self._count(kind, day) - had
+
     def _count(self, kind: str, day: str) -> int:
         return self.conn.execute("SELECT COUNT(*) FROM meat_trades WHERE trd_date = ? AND kind = ?", (day, kind)).fetchone()[0]
 
@@ -200,9 +222,13 @@ class FoodCollector:
                     parts.append(f"{name} 마감 {st['rows']:,}")
                     continue
                 done = hour >= DAY_DONE_HOUR
+                small = self._small_pages(kind)
                 due = st is None or now - (st["last_full_at"] or 0) >= self.s.meat_resync_every_s
-                full = done or st is None or (due and not self._small_pages(kind))  # 쪽이 작으면 마감 뒤 한 번만 맞춘다
+                full = st is None or (not small and (done or due))
                 r = self._pull(kind, today, full=full)
+                if small and not r.full and (done or not (st and st["last_full_at"])):
+                    r.new += self._tail(kind, today)
+                    r.full = bool(self._state(kind, today)["last_full_at"])  # type: ignore[index]
                 if done and r.full:
                     self._close(kind, today)
                 parts.append(f"{name} 새 낙찰 {r.new:,}/오늘 {self._count(kind, today):,}{' (전체 맞춤)' if full else ''}")
@@ -217,7 +243,7 @@ class FoodCollector:
         """어제부터 거슬러, 아직 닫지 않은 하루를 채운다. 오늘 남은 실시간 수집이 쓸 호출은 남겨 둔다."""
         now = datetime.fromtimestamp(self._now(), KST)
         left_h = max(0.0, self.s.meat_until_h - max(now.hour + now.minute / 60, self.s.meat_from_h))
-        reserve = left_h * 3600 / self.s.meat_every_s * len(KINDS) * 1.2 + (FULL_COST if left_h else 0)
+        reserve = left_h * 3600 / self.s.meat_every_s * len(KINDS) * 1.2 + (DAY_COST if left_h else 0)
         used = self.conn.execute("SELECT COUNT(*) FROM calls WHERE kst_day = ? AND api LIKE 'meat.%'", (today,)).fetchone()[0]
         if used + reserve > self.s.meat_daily_budget:
             return ""

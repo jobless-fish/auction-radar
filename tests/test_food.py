@@ -210,8 +210,8 @@ def test_backfill_leaves_budget_for_live(fake, conn, small, clock):
     assert "지난날 12-15 5마리 채움" in c.food.poll_meat()
 
 
-def test_small_cattle_pages_full_once_after_close_and_official_history(fake, conn, small, clock):
-    """소가 10마리씩만 올 때처럼: 낮에는 증분만, 17시 뒤 한 번 전체, 지난날은 평가원의 하루 평균으로."""
+def test_small_cattle_pages_tail_check_and_official_history(fake, conn, small, clock):
+    """소가 10마리씩만 올 때처럼: 낮에는 증분만, 17시 뒤 끝 번호와 견줘 닫고, 지난날은 평가원의 하루 평균으로."""
     s = replace(small, meat_page_size=1000, meat_poll_size=200, meat_backfill_days=4)
     fake.meat_cap = {"cattle": 2}
     clock.t = datetime(2026, 12, 16, 11, 0, tzinfo=KST).timestamp()
@@ -229,10 +229,12 @@ def test_small_cattle_pages_full_once_after_close_and_official_history(fake, con
     fake.calls.clear()
     c.food.poll_meat()
     assert len(meat_calls(fake)) == 1  # 두 시간이 지나도 소는 전체를 다시 받지 않는다
-    rows.insert(0, carcass(50, "0959", 22000))
+    rows.insert(0, carcass(50, "0959", 22000))  # 가장 이른 낙찰이 늦게 들어왔다
+    fake.calls.clear()
     clock.t = datetime(2026, 12, 16, 17, 1, tzinfo=KST).timestamp()
     c.food.poll_meat()
     assert conn.execute("SELECT rows, closed FROM meat_state WHERE trd_date = ? AND kind = 'cattle'", (DAY,)).fetchone()[:] == (10, 1)
+    assert meat_calls(fake) == [("1", "200"), ("10", "209"), ("11", "210")]  # 전체를 다시 받지 않는다
     fake.calls.clear()
     assert "소 마감 10" in c.food.poll_meat() and not meat_calls(fake)
     c.food.poll_meat()
@@ -252,3 +254,35 @@ def test_half_collected_past_day_is_not_used(fake, conn, small, clock):
     fake.meat[("cattle", "2026-12-15")] = [carcass(i, "1000", 20000, day="2026-12-15") for i in range(6)]
     collector(fake, conn, small, clock).food.poll_meat()
     assert [p["p"] for p in item(food.snapshot(conn, int(clock.t)), "meat:hanwoo")["series"]] == [20000]
+
+
+def test_interrupted_first_pass_resumes_from_tail(fake, conn, small, clock):
+    """처음 받다 끊기면(예산·오류) 이른 낙찰이 빈다. 다음에는 가진 수 다음 번호부터 메운다."""
+    fake.meat_cap = {"cattle": 2}
+    rows = fake.meat[("cattle", DAY)] = [carcass(i, f"10{i:02d}", 22000) for i in range(12)]
+    s = replace(small, meat_page_size=1000, meat_poll_size=200)
+    c = collector(fake, conn, replace(s, meat_daily_budget=3), clock)
+    with pytest.raises(Exception, match="예산"):
+        c.food.poll_meat()
+    c = collector(fake, conn, s, clock)
+    rows.append(carcass(12, "1030", 22000))
+    c.food.poll_meat()  # 상태가 아직 없으니 다시 끝까지
+    conn.execute("DELETE FROM meat_trades WHERE at < ?", (int(datetime(2026, 12, 16, 10, 5, tzinfo=KST).timestamp()),))
+    conn.execute("UPDATE meat_state SET last_full_at = NULL")
+    fake.calls.clear()
+    clock.t += 180
+    c.food.poll_meat()
+    assert meat_calls(fake) == [("1", "200"), ("9", "208"), ("11", "210"), ("13", "212"), ("14", "213")]
+    assert conn.execute("SELECT rows, last_full_at FROM meat_state WHERE kind = 'cattle' AND trd_date = ?", (DAY,)).fetchone()[:] == (13, clock.t)
+
+
+def test_hole_in_the_middle_is_not_called_whole(fake, conn, small, clock):
+    fake.meat_cap = {"cattle": 2}
+    fake.meat[("cattle", DAY)] = [carcass(i, f"10{i:02d}", 22000) for i in range(12)]
+    s = replace(small, meat_page_size=1000, meat_poll_size=200)
+    c = collector(fake, conn, s, clock)
+    c.food.poll_meat()
+    conn.execute("DELETE FROM meat_trades WHERE id LIKE '%|5' OR id LIKE '%|6'")
+    clock.t = datetime(2026, 12, 16, 17, 1, tzinfo=KST).timestamp()
+    c.food.poll_meat()
+    assert conn.execute("SELECT closed, last_full_at FROM meat_state WHERE kind = 'cattle' AND trd_date = ?", (DAY,)).fetchone()[:] == (0, None)
