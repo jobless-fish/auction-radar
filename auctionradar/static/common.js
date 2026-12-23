@@ -217,6 +217,20 @@
       s.append(t);
     });
   }
+  // 점을 모두 지나는 부드러운 곡선(단조 3차). 실제 값보다 더 오르내린 것처럼 넘치지 않는다
+  function smooth(ps) {
+    const at = (p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`;
+    if (ps.length < 3) return ps.map((p, i) => `${i ? "L" : "M"}${at(p)}`).join("");
+    const h = ps.slice(1).map((p, i) => p[0] - ps[i][0]);
+    const d = h.map((w, i) => (ps[i + 1][1] - ps[i][1]) / w);
+    const k = ps.map((_, i) => {
+      if (i === 0) return d[0];
+      if (i === ps.length - 1) return d[i - 1];
+      if (d[i - 1] * d[i] <= 0) return 0;
+      return (3 * (h[i - 1] + h[i])) / ((2 * h[i] + h[i - 1]) / d[i - 1] + (h[i] + 2 * h[i - 1]) / d[i]);
+    });
+    return `M${at(ps[0])}` + h.map((w, i) => `C${at([ps[i][0] + w / 3, ps[i][1] + (k[i] * w) / 3])} ${at([ps[i + 1][0] - w / 3, ps[i + 1][1] - (k[i + 1] * w) / 3])} ${at(ps[i + 1])}`).join("");
+  }
   function noneText(f, m, text) {
     const t = svg("text", { x: m.l + f.iw / 2, y: m.t + f.ih / 2, "text-anchor": "middle", class: "none" });
     t.textContent = text;
@@ -324,6 +338,7 @@
     const st = $("status");
     st.dataset.level = d.health.level;
     $("status-text").textContent = d.health.text;
+    st.title = d.health.text; // 좁은 화면에서는 줄이므로 전체 글을 남긴다
     const age = now - d.generated_at;
     $("updated").textContent = `화면 데이터 ${hm(d.generated_at)} (${ago(d.generated_at, now)}) · ${d.cadence_s || cadence}초마다 새로`;
     if (age > Math.max(180, 3 * (d.cadence_s || cadence))) {
@@ -419,6 +434,7 @@
     apply();
   }
 
+  const FADE = 76; // 아래 흐림의 높이(px). 낮은 섹션이거나 남은 내용이 적으면 줄인다
   // ---- 섹션 안 스크롤: 기본 막대 대신 얇은 막대, 더 있으면 아래(오른쪽)를 흐리게 ----
   function scrollUi(box) {
     const host = box.parentElement;
@@ -468,7 +484,8 @@
         if (y) {
           px(bar, "top", top); px(bar, "height", view); px(bar, "left", left + box.clientWidth - 11);
           px(thumb, "height", len); thumb.style.transform = `translateY(${off}px)`;
-          px(fade, "top", top + view - 40); px(fade, "left", left); px(fade, "width", box.clientWidth);
+          const h = Math.round(Math.min(FADE, view * 0.4, (all - view - pos) * 3));
+          px(fade, "height", h); px(fade, "top", top + view - h); px(fade, "left", left); px(fade, "width", box.clientWidth);
         } else {
           px(bar, "left", left); px(bar, "width", view); px(bar, "top", top + box.clientHeight - 11);
           px(thumb, "width", len); thumb.style.transform = `translateX(${off}px)`;
@@ -494,7 +511,7 @@
     showPane: (node) => showPane(node),
     $, SVG, cadence, hm, mdhm, n, nowS, ago, until, sec, el, tag, table,
     showTip, moveTip, hideTip, withTip, svg, topRounded, niceMax, bars, renderStatus, kpi, start,
-    won, pct, md, wd, changeEl, amount, volumeText, niceRange, frame, yAxis, noneText, legend, hover,
+    won, pct, md, wd, changeEl, amount, volumeText, niceRange, frame, yAxis, smooth, noneText, legend, hover,
     per, SRC, srcText, trendLegend, usualLine, trendChart,
   });
 })();

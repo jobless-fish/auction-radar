@@ -1,7 +1,7 @@
 """첫 화면('한눈에 보기')에 쓸 값 고르기. 문제 고르기와 사용자별 제안은 advice.py.
 
 처음 온 사람이 품목 하나를 따라 경매 → 시세 → 원가 → 발주 → 승인을 볼 수 있게,
-이미 만든 네 화면의 데이터(시세·발주·해설)에서 필요한 값만 옮겨 담는다. 여기서 새로 계산하는 숫자는
+이미 만든 화면의 데이터(시세·예측·발주)에서 필요한 값만 옮겨 담는다. 여기서 새로 계산하는 숫자는
 매장별 제안의 합계와, 시세 화면에 얹는 메뉴 영향(impact)뿐이다(같은 값이 화면마다 다르게 보이지 않게).
 
 품목 고르기: 가상 식당 메뉴에 들어가고 오늘 시세와 평소가 다 있는 품목 중에서
@@ -98,15 +98,7 @@ def _approval(orders: dict) -> dict | None:
             "total": len(cur), "counts": counts}
 
 
-def _explain(explain: dict) -> dict | None:
-    c = explain["current"]
-    if not c or not c["checked"].get("headline"):
-        return None
-    k = c["checked"]
-    return {"at": c["at"], "sim": c["sim"], "headline": k["headline"], "passed": c["passed"], "total": c["total"]}
-
-
-def snapshot(prices: dict, orders: dict, explain: dict, forecast: dict, health: dict) -> dict[str, Any]:
+def snapshot(prices: dict, orders: dict, forecast: dict, health: dict) -> dict[str, Any]:
     used = {i for m in orders["chain"]["menus"] for i in m["recipe"]}
     items = []
     picked = _pick(prices, used)
@@ -128,5 +120,4 @@ def snapshot(prices: dict, orders: dict, explain: dict, forecast: dict, health: 
         "items": items, "absent": [i["label"] for i in prices["items"] if i["watch"] and i["label"] in used and i["label"] not in names],
         "approval": _approval(orders), "glance": advice.glance(picked, orders, forecast, health),
         "issues": advice.issues(picked, money, orders, forecast, health), "advice": advice.advice(picked, money, orders, forecast),
-        "explain": _explain(explain),
     }

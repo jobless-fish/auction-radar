@@ -47,7 +47,6 @@ ADMIN_SWAPS = (
      '<a href="../orders.html">발주</a>\n    <a href="./" aria-current="page">승인</a>'),
     ('<a href="explain.html">', '<a href="../explain.html">'),
     ('<a href="ops.html">', '<a href="../ops.html">'),
-    ('<a class="next" href="explain.html">', '<a class="next" href="../explain.html">'),
 )
 STATIC_FILES = ("common.js", "home.js", "ops.js", "prices.js", "forecast.js", "orders.js", "explain.js", "style.css")
 
@@ -95,7 +94,7 @@ def export_site(conn: sqlite3.Connection, out: Path, now: int, s: Settings, *, c
     ex["cadence_s"] = cadence_s
     ex["health"] = data["health"]
     pr["impact"] = home.impact(pr, od)
-    hm = home.snapshot(pr, od, ex, fc, data["health"])
+    hm = home.snapshot(pr, od, fc, data["health"])
     hm["cadence_s"] = cadence_s
     hm["food"] = food.headline(pr["food"])
     hm["trend"] = trend.snapshot(keep, pr["food"])

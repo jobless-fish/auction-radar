@@ -22,31 +22,26 @@
     <a href="explain.html">해설</a>
     <a href="ops.html">수집 운영</a>
   </nav>
-  <div class="status" id="status" data-level="none" role="status" aria-live="polite">
-    <span class="status-icon" aria-hidden="true"></span><span id="status-text">불러오는 중</span>
+  <div class="meta">
+    <div class="updated" id="updated"></div>
+    <div class="status" id="status" data-level="none" role="status" aria-live="polite"><span class="status-icon" aria-hidden="true"></span><span id="status-text">불러오는 중</span></div>
   </div>
-  <div class="updated" id="updated"></div>
 </header>
 
 <main class="home">
-  <div class="intro" data-pane="한눈에">
-    <h1>도매시장 경매가가 오르면, 식당은 내일 얼마나 사야 할까?</h1>
-    <p><span id="day"></span> <span class="mark real">실제</span> 경매 자료로 계산한 값 <span class="mark fake">가상</span> 지어낸 식당의 메뉴·판매·재고</p>
-    <p class="ai-line" id="e-line" hidden><strong>Claude 한 줄 요약</strong> <span id="e-head"></span> <small id="e-sub"></small> <a class="more" href="explain.html">근거 숫자와 함께 보기</a></p>
-  </div>
-
   <section class="view trends" data-view="시장 동향">
     <div class="kpis" id="glance" data-pane="한눈에" aria-label="요약"></div>
     <article class="card" data-pane="한눈에" id="card-fields">
-      <header><h2>전체 동향 <small class="h-sub">한 달 전 값을 0%로</small></h2>
-        <div class="fields" id="fields" role="group" aria-label="강조할 분야"></div></header>
-      <div class="body scroll fit">
-        <div class="chart" id="chart-fields"></div>
-        <details class="as-table"><summary>표로 보기</summary><div><table class="tbl" id="tbl-fields"></table></div></details>
-      </div>
+      <header class="line"><h2>전체 동향 <small class="h-sub">한 달 전 값을 0%로</small></h2><span class="day" id="day"></span>
+        <details class="pop"><summary>표로 보기</summary><div class="pop-box"><div class="scroll"><table class="tbl" id="tbl-fields"></table></div></div></details></header>
+      <div class="body scroll fit"><div class="chart" id="chart-fields"></div></div>
+    </article>
+    <article class="card" data-pane="분야별" id="card-avgs">
+      <header class="line"><h2>분야별 평균 <small class="h-sub">누르면 전체 동향에서 강조</small></h2></header>
+      <div class="body scroll fit"><div class="avgs" id="avgs" role="group" aria-label="분야"></div></div>
     </article>
     <article class="card" data-pane="종류별" id="card-mids">
-      <header><h2>종류별 동향 <small class="h-sub">잎채소부터 조개류까지, 한 달 전보다 얼마나</small></h2><p class="hint" id="mid-say" aria-live="polite"></p></header>
+      <header class="line"><h2>종류별 동향 <small class="h-sub">누르면 품목</small></h2><p class="hint" id="mid-say" aria-live="polite"></p></header>
       <div class="body scroll fit"><div class="mids" id="mids" role="group" aria-label="종류"></div></div>
     </article>
   </section>
@@ -56,7 +51,7 @@
       <header class="with-seg"><h2>1. 오늘의 시황판 <small class="h-sub">누르면 세부</small></h2>
         <div class="seg" id="kinds" role="group" aria-label="시황판 묶음">
           <button type="button" data-kind="pick" aria-pressed="true">채소</button>
-          <button type="button" data-kind="food-meat" aria-pressed="false">고기</button>
+          <button type="button" data-kind="food-meat" aria-pressed="false">육류</button>
           <button type="button" data-kind="food-fish" aria-pressed="false">수산물</button>
         </div>
       </header>
@@ -136,7 +131,7 @@
   식당 체인의 매장·메뉴·판매·재고·발주는 지어낸 것이고, 가격은 경매 자료에서 계산합니다.
   제안은 오늘 값에서 규칙으로 만듭니다. <span id="board-note"></span>
   <span id="foot-method"></span>
-  동향: 품목마다 한 달 전(28~32일 전 가운데 값)을 0%로 놓고 묶습니다. 채소·과일은 한 달 동안 팔린 금액으로 무게를 주고, 고기는 한우와 돼지를 반씩,
+  동향: 품목마다 한 달 전(28~32일 전 가운데 값)을 0%로 놓고 묶습니다. 채소·과일은 한 달 동안 팔린 금액으로 무게를 주고, 육류는 한우와 돼지를 반씩,
   수산물은 조사 품목을 같은 무게로 셉니다. 수산물은 하루 한 번 조사한 값이라 한 달·한 주·하루 전과 조사일만 이었습니다.
   </div></details>
 </footer>

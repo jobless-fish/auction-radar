@@ -1,10 +1,10 @@
-"""첫 화면의 동향 그래프: 채소·과일·고기·수산물과 그 중분류가 한 달 사이 얼마나 오르내렸나.
+"""첫 화면의 동향 그래프: 채소·과일·육류·수산물과 그 중분류가 한 달 사이 얼마나 오르내렸나.
 
 배추 500원과 한우 23,000원을 한 그래프에 놓으려고, 품목마다 '한 달 전 값 = 0%'로 바꾼 뒤 묶는다.
 - 한 달 전 값: 기준일 28~32일 전 다섯 날 가운데 값이 있는 날의 중앙값(하루만 쓰면 그날의 튐이 전체를 민다)
 - 채소·과일: 품목별 변화율을 한 달 동안 팔린 금액으로 가중한 평균. 바구니(품목과 무게)를 고정해, 싼 품목이 많이 팔린 날
   평균이 내려가는 착시를 막는다. 그날 거래가 없는 품목은 바로 앞 값을 그대로 둔다
-- 고기: 한우와 돼지를 반씩. 돼지는 대부분 경매를 거치지 않아, 경매 금액으로 가중하면 한우만 보인다
+- 육류: 한우와 돼지를 반씩. 돼지는 대부분 경매를 거치지 않아, 경매 금액으로 가중하면 한우만 보인다
 - 수산물: 하루 한 번 조사가격. 자료에 함께 오는 한 달·한 주·하루 전 값으로 선을 잇는다. 물량이 없어 품목마다 같은 무게다
 - 한 달 전 값이 없는 품목은 빼고, 아무것도 안 남은 묶음은 그리지 않는다(지어내지 않는다)
 """
@@ -19,10 +19,10 @@ from . import prices
 from .timeutil import shift_day
 
 BASE_FROM, BASE_TO = 32, 28  # 한 달 전 = 기준일 32~28일 전
-MIN_DAY_SHARE = 0.30  # 고기: 그날 마릿수가 보통의 이만큼은 돼야 쓴다(하루 몇십 마리만 열린 날은 값이 크게 튄다)
+MIN_DAY_SHARE = 0.30  # 육류: 그날 마릿수가 보통의 이만큼은 돼야 쓴다(하루 몇십 마리만 열린 날은 값이 크게 튄다)
 TOP_ITEMS = 5
 
-FIELDS = (("veg", "채소"), ("fruit", "과일"), ("meat", "고기"), ("fish", "수산물"))
+FIELDS = (("veg", "채소"), ("fruit", "과일"), ("meat", "육류"), ("fish", "수산물"))
 # 경매 자료의 대분류 이름 → (분야, 쉬운 이름, 보기)
 MIDS = {
     "엽경채류": ("veg", "잎채소", "배추·상추"),
@@ -157,7 +157,7 @@ def snapshot(keep: dict, food: dict) -> dict:
 
     meat = _meat(food, base[0])
     mdays = sorted({d for by in meat.values() for d in by})
-    if all(any(base[0] <= d <= base[1] for d in meat.get(k, {})) for k in MEAT_LINE):  # 한쪽만 있으면 '고기'라 하지 않는다
+    if all(any(base[0] <= d <= base[1] for d in meat.get(k, {})) for k in MEAT_LINE):  # 한쪽만 있으면 '육류'라 하지 않는다
         lines["meat"] = _index([(k, 1.0, meat[k]) for k in MEAT_LINE], mdays, base)[0]
     for key, label in MEAT:
         mid("meat", label, "경매 지육", [(label, 1.0, meat.get(key, {}))], sorted(meat.get(key, {})), base)

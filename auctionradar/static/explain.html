@@ -22,15 +22,14 @@
     <a href="explain.html" aria-current="page">해설</a>
     <a href="ops.html">수집 운영</a>
   </nav>
-  <div class="status" id="status" data-level="none" role="status" aria-live="polite">
-    <span class="status-icon" aria-hidden="true"></span><span id="status-text">불러오는 중</span>
+  <div class="meta">
+    <div class="updated" id="updated"></div>
+    <div class="status" id="status" data-level="none" role="status" aria-live="polite"><span class="status-icon" aria-hidden="true"></span><span id="status-text">불러오는 중</span></div>
   </div>
-  <div class="updated" id="updated"></div>
 </header>
 
 <main>
   <div class="intro scroll" data-pane="요약">
-  <p class="guide"><strong>숫자가 많은데, 한마디로 무슨 일인가?</strong> <span>Claude가 앞 화면들의 숫자만 보고 오늘 상황을 글로 풀고, 근거 숫자와 맞지 않는 문장은 코드가 걸러 냅니다.</span> <a class="next" href="ops.html">다음: 이 숫자가 모이는 과정</a></p>
   <p class="sim-banner" id="sim-banner" hidden><strong>가상 응답</strong> 이 해설은 가짜 Claude 서버가 만든 것입니다. 실제 Claude의 답이 아니며, 화면과 검증이 어떻게 움직이는지 보이기 위한 것입니다.</p>
   <p class="fiction"><span class="fx">AI 해설</span> Claude가 오른쪽 <strong>근거 숫자</strong>(F1, F2 …)만 보고 쓴 해설입니다. 코드가 근거 번호와 숫자를 다시 맞춰 보고 <strong>통과한 문장만</strong> 보입니다. 발주 초안은 사람이 승인 화면에서 넣고 승인해야만 주문이 됩니다. 경매가는 실제 자료이고, 식당 체인(메뉴·판매·재고·발주)은 가상입니다.</p>
   <section class="kpis" id="kpis" aria-label="요약"></section>

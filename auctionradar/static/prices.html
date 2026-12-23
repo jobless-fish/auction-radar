@@ -22,15 +22,14 @@
     <a href="explain.html">해설</a>
     <a href="ops.html">수집 운영</a>
   </nav>
-  <div class="status" id="status" data-level="none" role="status" aria-live="polite">
-    <span class="status-icon" aria-hidden="true"></span><span id="status-text">불러오는 중</span>
+  <div class="meta">
+    <div class="updated" id="updated"></div>
+    <div class="status" id="status" data-level="none" role="status" aria-live="polite"><span class="status-icon" aria-hidden="true"></span><span id="status-text">불러오는 중</span></div>
   </div>
-  <div class="updated" id="updated"></div>
 </header>
 
 <main>
   <div class="intro scroll" data-pane="요약">
-  <p class="guide"><strong>이 식자재, 평소보다 비싼가?</strong> <span>오늘 낙찰 평균을 지난 7거래일의 보통 값과 견줘, 크게 벗어난 품목을 급등·급락으로 표시합니다.</span> <a class="next" href="forecast.html">다음: 내일 값은 얼마일까</a></p>
   <section class="kpis" id="kpis" aria-label="요약"></section>
   </div>
 
@@ -41,7 +40,7 @@
         <p class="hint" id="t-hint">오늘 낙찰 평균을 평소(직전 7거래일 하루 값의 중앙값)와 견줍니다. 줄을 누르면 자세히 보이고, 관심 품목은 변화나 메뉴 영향 순서로 줄 세울 수 있습니다.</p>
         <div class="seg" role="tablist" aria-label="품목 묶음">
           <button type="button" role="tab" id="seg-watch" data-group="watch" aria-selected="true">채소 <small>관심 품목</small></button>
-          <button type="button" role="tab" id="seg-meat" data-group="meat" aria-selected="false">고기 <small>실시간 경매</small></button>
+          <button type="button" role="tab" id="seg-meat" data-group="meat" aria-selected="false">육류 <small>실시간 경매</small></button>
           <button type="button" role="tab" id="seg-fish" data-group="fish" aria-selected="false">수산물 <small>하루 한 번 조사</small></button>
           <button type="button" role="tab" id="seg-other" data-group="other" aria-selected="false">그 밖의 농산물 <small>거래 많은 순</small></button>
         </div>

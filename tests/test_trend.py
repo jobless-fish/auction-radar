@@ -48,7 +48,7 @@ def test_groups_to_plain_names_and_adds_today():
     assert [(f["label"], f["change"]) for f in t["fields"]] == [("채소", 0.5), ("과일", 0.1)]
     assert t["fields"][0]["points"][-1] == [DAY, 0.5] and t["live"]
     assert [(m["field"], m["label"], m["change"]) for m in t["mids"]] == [("veg", "잎채소", 0.5), ("fruit", "나무 과일", 0.1)]
-    assert t["missing"] == ["고기", "수산물"]
+    assert t["missing"] == ["육류", "수산물"]
 
 
 def meat_item(key, by):
@@ -63,7 +63,7 @@ def test_meat_line_is_half_beef_half_pork_and_skips_tiny_days():
     meat = next(f for f in t["fields"] if f["key"] == "meat")
     assert meat["points"] == [[shift_day(DAY, -30), 0.0], [shift_day(DAY, -1), 0.05]]  # 10마리뿐인 날은 뺀다
     only = trend.snapshot(keep, empty_food(meat=[beef]))
-    assert "고기" in only["missing"] and [m["label"] for m in only["mids"]] == ["한우"]
+    assert "육류" in only["missing"] and [m["label"] for m in only["mids"]] == ["한우"]
 
 
 def fish_item(name, price, mm1, ww1, dd1):

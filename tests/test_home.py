@@ -36,18 +36,17 @@ def proposal(store, status, *lines):
             "lines": [{"item": i, "suggested": q, "reason": f"{store} 이유"} for i, q in lines]}
 
 
-NO_EXPLAIN = {"current": None}
 OK = {"level": "ok", "text": "정상 수집 중"}
 FORECAST = {"champion": {"model": "naive", "label": "어제 값 그대로"}, "next": [], "alarms": [], "counts": {"scored": 0},
             "models": [{"model": "ridge", "champion": False, "active": None}]}
 
 
-def snap(p, o, e, f=FORECAST, h=OK):
-    return home.snapshot(p, o, e, f, h)
+def snap(p, o, f=FORECAST, h=OK):
+    return home.snapshot(p, o, f, h)
 
 
 def labels(p, o=None):
-    return [i["label"] for i in snap(p, o or orders(), NO_EXPLAIN)["items"]]
+    return [i["label"] for i in snap(p, o or orders())["items"]]
 
 
 def test_pick_leads_with_biggest_rise_then_biggest_move():
@@ -63,7 +62,7 @@ def test_pick_skips_items_that_cannot_be_followed():
     assert labels(p) == ["오이"]
     many = prices(*[item(x, 0.1 * k) for k, x in enumerate(("상추", "대파", "무", "배추", "오이", "깻잎", "감자"), 1)])
     assert labels(many) == ["감자", "깻잎", "오이", "배추", "무", "대파", "상추"]  # 시황판에 모두 둔다
-    s = snap(p, orders(), NO_EXPLAIN)
+    s = snap(p, orders())
     assert s["absent"] == ["상추", "무", "배추"]  # 견줄 값이 없는 품목은 이름만 (메뉴에 없는 청양고추는 빼고)
 
 
@@ -71,7 +70,7 @@ def test_menu_follows_the_item_direction():
     ms = [menu("쌈밥", 10000, 0.35, 0.39, [("상추", 370), ("대파", -13)], ["청양고추"]),
           menu("찌개", 9000, 0.25, 0.24, [("대파", -10)]), menu("비빔밥", 9000, 0.27, 0.31, [("상추", 230)]),
           menu("값 모름", 9000, None, None, [("상추", 9999)])]
-    s = snap(prices(item("상추", 1.0), item("대파", -0.2, "spike_down"), item("오이", 0.1)), orders(ms), NO_EXPLAIN)
+    s = snap(prices(item("상추", 1.0), item("대파", -0.2, "spike_down"), item("오이", 0.1)), orders(ms))
     got = {i["label"]: i["menu"] for i in s["items"]}
     assert got["상추"]["name"] == "쌈밥" and got["상추"]["missing"] == ["청양고추"] and got["상추"]["day"] == "2026-12-21"
     assert got["대파"]["name"] == "찌개"  # 쌈밥에서 더 많이 내렸지만, 쌈밥 원가율은 다른 재료 때문에 올랐다
@@ -92,22 +91,12 @@ def test_impact_turns_price_change_into_menu_money():
 
 def test_order_total_and_approval_counts():
     cur = [proposal("s1", "approved", ("상추", 2.0), ("무", 1.0)), proposal("s2", "pending", ("상추", 5.5))]
-    s = snap(prices(item("상추", 1.0), item("오이", 0.1)), orders(current=cur), NO_EXPLAIN)
+    s = snap(prices(item("상추", 1.0), item("오이", 0.1)), orders(current=cur))
     assert s["items"][0]["order"] == {"total": 7.5, "stores": 2, "store": "가상 2호점", "qty": 5.5, "reason": "s2 이유"}
     assert s["items"][1]["order"] is None
     assert s["approval"] == {"order_day": "2026-12-22", "deliver_day": "2026-12-23", "deadline_at": 99, "total": 2,
                              "counts": {"approved": 1, "pending": 1}}
     assert s["rules"] == {"propose_hour": 13, "deadline_hour": 18}
-
-
-def test_explain_carries_checked_text_only():
-    cur = {"at": 5, "sim": True, "passed": 4, "total": 5, "facts": [{"id": "F1"}],
-           "checked": {"headline": "상추 급등", "dropped": [{"text": "틀린 문장"}],
-                       "points": [{"kind": "fact", "text": f"문장 {k}", "refs": ["F1"]} for k in range(5)]}}
-    e = snap(prices(), orders(), {"current": cur})["explain"]
-    assert e == {"at": 5, "sim": True, "headline": "상추 급등", "passed": 4, "total": 5}  # 검증한 제목만, 뺀 문장은 오지 않는다
-    cur["checked"]["headline"] = None
-    assert snap(prices(), orders(), {"current": cur})["explain"] is None
 
 
 def hot_menu(name, usual, now, item_="상추"):
@@ -120,7 +109,7 @@ def test_issues_put_decisions_first_then_problems():
                item("오이", 0.5, "spike_up"), item("무", 0.0, "flat"))
     cur = [{**proposal("s1", "pending", ("상추", 2.0), ("무", 0)), "total": 12345.6}]
     f = {**FORECAST, "alarms": [{"message": "풀린 경보", "resolved_at": 5}, {"message": "값 차이", "resolved_at": None}]}
-    got = snap(p, orders([hot_menu("쌈밥", 0.35, 0.40)], cur), NO_EXPLAIN, f)
+    got = snap(p, orders([hot_menu("쌈밥", 0.35, 0.40)], cur), f)
     ls = got["issues"]["list"]
     assert [x["id"] for x in ls] == ["approve", "menu:쌈밥", "price:상추", "price:대파", "data"]
     assert [x["level"] for x in ls] == ["now", "warn", "warn", "info", "info"]
@@ -134,17 +123,17 @@ def test_issues_put_decisions_first_then_problems():
 def test_quiet_day_has_no_issues_and_calm_advice():
     done = [proposal("s1", "approved", ("무", 1.0))]
     calm = {**hot_menu("찌개", 0.3, 0.3, "무"), "alert": False}
-    s = snap(prices(item("무", 0.0, "flat")), orders([calm], done), NO_EXPLAIN)
+    s = snap(prices(item("무", 0.0, "flat")), orders([calm], done))
     assert s["issues"] == {"list": [], "more": []}
     assert [a["title"] for a in s["advice"][:3]] == ["평소대로 사도 되는 날", "지금 결정할 일 없음", "지금 메뉴 그대로"]
-    none = snap(prices(), orders(), NO_EXPLAIN)  # 자료가 없을 때 괜찮다고 말하지 않는다
+    none = snap(prices(), orders())  # 자료가 없을 때 괜찮다고 말하지 않는다
     assert [a["title"] for a in none["advice"] if a["title"] == advice.WAIT[0]] == [advice.WAIT[0]] * 3
     assert none["glance"][0]["value"] == "-"
     late = copy.deepcopy(done)
     late[0]["status"] = "expired"
-    x = snap(prices(), orders(current=late), NO_EXPLAIN)["issues"]["list"]
+    x = snap(prices(), orders(current=late))["issues"]["list"]
     assert [(i["title"], i["level"]) for i in x] == [("승인 없이 마감된 발주 제안", "warn")]
-    down = snap(prices(), orders(), NO_EXPLAIN, h={"level": "down", "text": "수집기 멈춤"})
+    down = snap(prices(), orders(), h={"level": "down", "text": "수집기 멈춤"})
     assert [i["id"] for i in down["issues"]["list"]] == ["data"] and down["glance"][4]["level"] == "warn"
 
 

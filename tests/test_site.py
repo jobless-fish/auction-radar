@@ -80,8 +80,7 @@ def test_export_and_swap(fake, conn, settings, clock, tmp_path):
         assert '<script src="common.js" defer></script>' in html and f'<script src="{script}" defer></script>' in html
         assert 'href="./"' in html and 'href="forecast.html"' in html and 'href="orders.html"' in html  # 화면을 오가는 탭
         assert 'href="ops.html"' in html and 'href="explain.html"' in html and 'href="prices.html"' in html
-        if page != "index.html":  # 처음 온 사람을 위한 안내 줄: 이 화면이 답하는 질문과 다음 화면
-            assert html.count('<p class="guide">') == 1 and html.count('class="next" href="') == 1
+        assert html.index('id="updated"') < html.index('id="status"') < html.index("<main")  # 상태 글은 화면 데이터 시각 바로 아래
     # 발주 화면: 공개는 읽기만(data-admin="0"), 관리자 화면은 같은 틀에서 경로·탭만 바꾼다
     orders_html = (out / "orders.html").read_text()
     assert 'data-admin="0"' in orders_html and "가상 식당 체인" in orders_html
@@ -137,7 +136,7 @@ def test_empty_db_still_renders(tmp_path, settings, clock):
     assert od["current"] == [] and od["audit"] == [] and od["verify"]["n"] == 0 and info["pending"] == 0
     assert (tmp_path / "s" / "admin" / "index.html").exists()
     hm = json.loads((tmp_path / "s" / "data" / "home.json").read_text())
-    assert hm["items"] == [] and hm["approval"] is None and hm["explain"] is None and hm["day"]["date"] is None
+    assert hm["items"] == [] and hm["approval"] is None and hm["day"]["date"] is None
     ex = json.loads((tmp_path / "s" / "data" / "explain.json").read_text())
     assert ex["state"] is None and ex["latest"] is None and ex["metrics"]["cost"] == 0
 
@@ -154,6 +153,7 @@ def test_pages_scroll_only_inside_sections():
         assert cards and 'data-view="' in html, page.name
         for card in cards:
             assert "data-pane=" in card.split(">", 1)[0], (page.name, card[:80])
+            card = re.sub(r'<details class="pop">.*?</details>', "", card, flags=re.S)  # 눌러야 뜨는 표는 제 스크롤을 따로 갖는다
             assert len(re.findall(r'class="[^"]*\bscroll\b', card)) == 1, (page.name, card[:80])
 
 

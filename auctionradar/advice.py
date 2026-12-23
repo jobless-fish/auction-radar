@@ -109,7 +109,8 @@ def glance(items: list[dict], orders: dict, forecast: dict, health: dict) -> lis
         out.append({"label": "발주 (가상)", "value": f"승인 {ok}/{len(cur)}건" if cur else "-", "level": "",
                     "sub": "결정이 끝났습니다" if cur else f"{orders['rules']['propose_hour']}시에 제안을 만듭니다"})
     alarms = [a for a in forecast["alarms"] if not a["resolved_at"]]
-    out.append({"label": "자료", "value": health["text"], "level": "" if health["level"] == "ok" else "warn",
+    # 까닭(health["text"])은 화면 오른쪽 위에 작게 나온다
+    out.append({"label": "자료", "value": {"ok": "정상 수집", "warn": "일부 지연"}.get(health["level"], "멈춤"), "level": "" if health["level"] == "ok" else "warn",
                 "sub": f"확인할 경보 {len(alarms)}건" if alarms else "열린 경보 없음"})
     return out
 
