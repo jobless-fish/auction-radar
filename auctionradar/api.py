@@ -3,6 +3,7 @@
 - 실시간 경매정보  /katRealTime2/trades2 : 낙찰 한 건씩 (낙찰일시·낙찰가·수량·원산지)
 - 정산정보        /katSale/trades       : 정산이 끝난 품목·등급별 최저·최고·평균가 (도매시장 코드 필수)
 - 표준코드        /katCode/*            : 도매시장·법인·품목·단위·등급 등 코드표
+- 산지공판장      /originTrialHall/dealings, 도·소매 조사가격 /recent/price : 아직 확인용(probe-food)으로만 부른다
 
 인증키는 쿼리 serviceKey로만 받는다. 헤더로 보내면 게이트웨이가 SERVICE_KEY_IS_NULL로 거절한다.
 키는 로그·예외 메시지·호출 기록에 남기지 않는다.
@@ -37,8 +38,10 @@ PATHS: dict[str, str] = {
     "origins": "/katCode/placeOrigins",
     "packagings": "/katCode/packagings",
     "grades": "/katCode/grades",
+    "trialhall": "/originTrialHall/dealings",
+    "recent": "/recent/price",
 }
-CODE_KINDS: tuple[str, ...] = tuple(k for k in PATHS if k not in ("realtime", "settle"))
+CODE_KINDS: tuple[str, ...] = tuple(k for k, p in PATHS.items() if p.startswith("/katCode/"))
 
 # 공공데이터포털 오류 코드(게이트웨이 returnReasonCode, 서비스 resultCode 공통)
 _KINDS = {
