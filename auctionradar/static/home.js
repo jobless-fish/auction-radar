@@ -375,10 +375,10 @@
     const it = itemOf(d, id);
     renderStatus(d, now);
     $("glance").replaceChildren(...d.glance.map((g) => kpi(g.label, g.value, "", g.sub, g.level)));
-    renderTrends(d);
+    renderExplain(d);
     renderPick(d, it);
     renderFood(d);
-    renderExplain(d);
+    renderTrends(d); // 위쪽 줄이 다 놓인 뒤에 그려야 그래프가 남은 높이에 맞는다
     renderIssues(d, id);
     renderDetail(d, id, it);
     renderAdvice(d);
