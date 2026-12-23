@@ -1,8 +1,8 @@
-// auction-radar 첫 화면. data/home.json을 읽어 ① 시장 동향(전체·중분류 그래프) ② 지금 볼 문제와 세부 ③ 사용자별 제안을 그린다.
+// auction-radar 첫 화면. data/home.json을 읽어 ① 시장 동향(전체·종류별 그래프) ② 지금 볼 문제와 세부 ③ 사용자별 제안을 그린다.
 // 품목 세부는 경매 → 시세 → 원가 → 발주 → 승인 순서다. 문제와 제안의 문장은 서버(advice.py)가 만든다.
 (() => {
   "use strict";
-  const { $, el, table, n, won, md, wd, hm, mdhm, changeEl, amount, volumeText, legend, renderStatus, kpi, showPane, per, srcText, trendLegend, trendChart, withTip, svg, frame, yAxis, niceRange, hover, pct, noneText, start } = window.AR;
+  const { $, el, table, n, won, md, wd, hm, mdhm, changeEl, amount, volumeText, legend, renderStatus, kpi, showPane, per, srcText, trendLegend, trendChart, showTip, moveTip, hideTip, svg, frame, yAxis, niceRange, hover, pct, noneText, start } = window.AR;
   const STEPS = ["s-auction", "s-price", "s-cost", "s-order", "s-approve"];
   const LEVEL = { spike_up: "급등", up: "상승", flat: "평소와 비슷", down: "하락", spike_down: "급락" };
   const kg = (v) => Number(v).toLocaleString("ko-KR", { maximumFractionDigits: 1 });
@@ -153,7 +153,7 @@
     if (!v || !v.done) return "";
     return v.level === "more" ? "물량 ▲" : v.level === "less" ? "물량 ▼" : amount(v.now, x.basis);
   }
-  // ---- 시장 동향: 분야 네 줄을 한 그래프에, 중분류는 한 줄씩 작은 흐름과 막대로
+  // ---- 시장 동향: 분야 네 줄을 한 그래프에, 종류(중분류)는 한 칸씩 작은 그래프로
   const FIELD = [["veg", "채소"], ["fruit", "과일"], ["meat", "고기"], ["fish", "수산물"]];
   const DAY = 86400000;
   const at = (d) => Date.parse(`${d}T00:00:00Z`);
@@ -193,7 +193,7 @@
   function fieldChart(box, t, field, mid) {
     const lines = t.fields.map((f) => ({ cls: f.key, label: f.label, points: f.points, dim: field && f.key !== field }));
     if (mid) lines.push({ cls: "mid", label: mid.label, points: mid.points, dim: false });
-    const m = { l: 44, r: 104, t: 12, b: 22 };
+    const m = { l: 44, r: 120, t: 14, b: 22 };
     const f = frame(box, `분야별 한 달 동향. ${t.fields.map((x) => `${x.label} ${pct(x.change)}`).join(", ")}`, m, 110);
     if (!lines.length) { noneText(f, m, "한 달 전 값이 모이면 그려집니다"); box.append(f.s); return; }
     const vals = lines.flatMap((l) => l.points.map((p) => p[1]));
@@ -213,22 +213,35 @@
       tx.textContent = back === 0 && day === t.day && t.live ? "오늘" : md(day);
       f.s.append(tx);
     }
+    // 옅은 면(0%까지)을 먼저 깔고, 선은 바탕색 테두리를 둘러 겹쳐도 갈라 보이게 한다
+    const path = (l) => l.points.map((p, i) => `${i ? "L" : "M"}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join("");
+    for (const l of lines) {
+      if (l.dim || l.cls === "mid") continue;
+      const last = l.points[l.points.length - 1][0];
+      f.s.append(svg("path", { d: `${path(l)}L${x(last).toFixed(1)},${y(0).toFixed(1)}L${x(l.points[0][0]).toFixed(1)},${y(0).toFixed(1)}Z`, class: `fa ${l.cls}${field ? " on" : ""}` }));
+    }
     for (const l of lines) {
       const g = svg("g", { class: l.dim ? "dim" : "" });
-      g.append(svg("path", { d: l.points.map((p, i) => `${i ? "L" : "M"}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join(""), class: `fl ${l.cls}` }));
+      if (!l.dim) g.append(svg("path", { d: path(l), class: "halo" }));
+      g.append(svg("path", { d: path(l), class: `fl ${l.cls}` }));
       const dots = l.points.length < 8 ? l.points : l.points.slice(-1);
-      for (const p of dots) g.append(svg("circle", { cx: x(p[0]), cy: y(p[1]), r: 4.5, class: `fp ${l.cls}` }));
+      for (const p of dots) g.append(svg("circle", { cx: x(p[0]), cy: y(p[1]), r: p === l.points[l.points.length - 1] ? 5 : 3.5, class: `fp ${l.cls}` }));
       f.s.append(g);
     }
     // 끝 이름표: 서로 겹치면 아래로 밀고, 넘치면 전체를 끌어올린다
     const ends = lines.map((l) => ({ l, y: y(l.points[l.points.length - 1][1]) })).sort((p, q) => p.y - q.y);
-    ends.forEach((e, i) => { if (i) e.y = Math.max(e.y, ends[i - 1].y + 16); });
+    ends.forEach((e, i) => { if (i) e.y = Math.max(e.y, ends[i - 1].y + 20); });
     const bottom = m.t + f.ih;
-    for (let i = ends.length - 1, max = bottom; i >= 0; i -= 1, max -= 16) ends[i].y = Math.min(ends[i].y, max);
+    for (let i = ends.length - 1, max = bottom; i >= 0; i -= 1, max -= 20) ends[i].y = Math.min(ends[i].y, max);
     for (const e of ends) {
-      const tx = svg("text", { x: m.l + f.iw + 10, y: e.y + 4, class: e.l.dim ? "f-label dim" : "f-label" });
+      const g = svg("g", { class: e.l.dim ? "dim" : "" });
+      const left = m.l + f.iw + 10;
+      g.append(svg("rect", { x: left, y: e.y - 8, width: m.r - 14, height: 17, rx: 4, class: `f-pill ${e.l.cls}` }),
+        svg("rect", { x: left, y: e.y - 8, width: 3, height: 17, rx: 1.5, class: `fp-bar ${e.l.cls}` }));
+      const tx = svg("text", { x: left + 8, y: e.y + 4.5, class: "f-label" });
       tx.textContent = `${e.l.label} ${pct(e.l.points[e.l.points.length - 1][1])}`;
-      f.s.append(tx);
+      g.append(tx);
+      f.s.append(g);
     }
     const lead = lines.find((l) => !l.dim) || lines[0];
     hover(f, m, days.map(x), (i) => {
@@ -240,53 +253,106 @@
     box.append(f.s);
   }
   function renderMids(t, mid) {
-    // 막대는 모든 줄이 같은 눈금이고 0의 자리도 같다. 오른 쪽이 길면 그만큼 0을 왼쪽에 둔다
-    const lo = Math.min(-0.02, ...t.mids.map((m) => m.change));
-    const hi = Math.max(0.02, ...t.mids.map((m) => m.change));
-    const scale = (v) => ((v - lo) / (hi - lo)) * 100;
-    const groups = FIELD.map(([key, label]) => {
+    const cells = [];
+    const group = ([key, label]) => {
       const rows = t.mids.filter((m) => m.field === key).sort((a, b) => b.change - a.change);
       if (!rows.length) return null;
-      const s = el("section", "mid-group");
+      const s = el("section", `mid-group n${Math.min(rows.length, 4)}${rows.length > 4 ? " r2" : ""}`);
       const h = el("h3");
       h.append(el("i", `sw ${key}`), document.createTextNode(label));
-      s.append(h, ...rows.map((m) => midRow(m, m === mid, scale)));
+      const grid = el("div", "mid-grid");
+      for (const m of rows) {
+        const c = midCell(m, m === mid);
+        cells.push([m, c]);
+        grid.append(c);
+      }
+      if (rows.length > 4 && rows.length % 4) grid.append(midKey()); // 남는 칸에는 읽는 법
+      s.append(h, grid);
       return s;
-    });
-    const cols = el("div", "mid-cols");
-    const left = el("div");
-    const right = el("div");
-    left.append(...groups.slice(0, 1).filter(Boolean));
-    right.append(...groups.slice(1).filter(Boolean));
-    cols.append(...[left, right].filter((c) => c.children.length));
-    $("mids").replaceChildren(t.mids.length ? cols : el("p", "note", "한 달 전 값이 모이면 채워집니다."));
-    $("mid-say").textContent = mid
-      ? `${mid.label} 안에서: ${mid.items.map((i) => `${i.label} ${pct(i.change)}`).join(" · ")}${mid.n > mid.items.length ? ` 등 ${mid.n}품목` : ""}`
-      : "선은 한 달 흐름, 막대는 오르내린 폭. 누르면 품목이 나옵니다.";
+    };
+    const [veg, fruit, meat, fish] = FIELD.map(group);
+    const pair = el("div", "mid-pair");
+    pair.append(...[fruit, meat].filter(Boolean));
+    $("mids").replaceChildren(...(t.mids.length ? [veg, pair.children.length ? pair : null, fish].filter(Boolean)
+      : [el("p", "note", "한 달 전 값이 모이면 채워집니다.")]));
+    $("mid-say").replaceChildren(...(mid ? [el("strong", "", mid.label), ...mid.items.map((i) => {
+      const c = el("span", "m-item", i.label);
+      c.append(changeEl(i.change));
+      return c;
+    }), ...(mid.n > mid.items.length ? [document.createTextNode(`외 ${mid.n - mid.items.length}품목`)] : [])]
+      : [document.createTextNode("칸을 누르면 전체 동향에 겹쳐 보이고, 품목이 나옵니다.")]));
+    for (const [m, c] of cells) midPlot(m, c.querySelector(".m-plot")); // 칸이 다 놓인 뒤 실제 크기로 그린다
   }
-  function midRow(m, on, scale) {
-    const b = el("button", "mid");
+  function midKey() {
+    const k = el("div", "mid-key");
+    for (const [cls, text] of [["up", "한 달 전보다 비쌈"], ["down", "한 달 전보다 쌈"], ["base", "한 달 전 값"]]) {
+      const s = el("span");
+      s.append(el("i", cls), document.createTextNode(text));
+      k.append(s);
+    }
+    return k;
+  }
+  function midCell(m, on) {
+    const size = Math.abs(m.change);
+    const b = el("button", `mid ${m.change >= 0 ? "is-up" : "is-down"} ${size >= 0.5 ? "t3" : size >= 0.2 ? "t2" : size >= 0.05 ? "t1" : "t0"}`);
     b.type = "button";
     b.dataset.key = m.key;
     b.setAttribute("aria-pressed", on ? "true" : "false");
-    const name = el("span", "m-name", m.label);
-    if (m.eg !== m.label) name.append(el("small", "", m.eg));
+    const top = el("span", "m-top");
+    top.append(el("span", "m-name", m.label), changeEl(m.change));
+    b.append(top);
+    if (m.eg !== m.label) b.append(el("small", "", m.eg));
+    b.append(el("span", "m-plot"));
+    b.addEventListener("click", () => setFocus(on ? null : m.field, on ? null : m.key));
+    return b;
+  }
+  // 칸 하나의 한 달 흐름. 가운데 점선이 한 달 전 값이고, 위는 빨강 아래는 파랑으로 채운다. 눈금은 칸마다 달라 폭은 숫자와 바탕색으로 읽는다
+  function midPlot(m, box) {
+    const W = Math.max(40, box.clientWidth);
+    const H = Math.max(20, box.clientHeight);
+    const s = svg("svg", { viewBox: `0 0 ${W} ${H}`, "aria-hidden": "true" });
+    const vals = m.points.map((p) => p[1]);
+    let lo = Math.min(0, ...vals);
+    let hi = Math.max(0, ...vals);
+    if (hi - lo < 0.1) { const c = (hi + lo) / 2; lo = c - 0.05; hi = c + 0.05; } // 작은 움직임을 크게 부풀리지 않는다
     const a = at(m.points[0][0]);
     const z = at(m.points[m.points.length - 1][0]);
-    const top = Math.max(0.1, ...m.points.map((p) => Math.abs(p[1]))); // 흐름은 모양만 본다. ±10%보다 작은 움직임은 크게 부풀리지 않는다
-    const sy = (v) => 12 - (v / top) * 11;
-    const spark = svg("svg", { viewBox: "0 0 100 24", preserveAspectRatio: "none", "aria-hidden": "true" });
-    spark.append(svg("line", { x1: 0, x2: 100, y1: 12, y2: 12, class: "axis" }),
-      svg("path", { d: m.points.map((p, i) => `${i ? "L" : "M"}${(((at(p[0]) - a) / (z - a || 1)) * 100).toFixed(1)},${sy(p[1]).toFixed(1)}`).join(""), class: "spark" }));
-    const bar = svg("svg", { "aria-hidden": "true" });
-    const zero = scale(0);
-    const end = scale(m.change);
-    bar.append(svg("rect", { x: `${Math.min(zero, end)}%`, y: 5, width: `${Math.abs(end - zero)}%`, height: 12, rx: 2, class: m.change >= 0 ? "up" : "down" }),
-      svg("line", { x1: `${zero}%`, x2: `${zero}%`, y1: 0, y2: 22, class: "axis" }));
-    b.append(name, spark, bar, changeEl(m.change));
-    b.addEventListener("click", () => setFocus(on ? null : m.field, on ? null : m.key));
-    withTip(b, `${m.label} (${m.points[0][0]} → ${m.points[m.points.length - 1][0]})\n${m.items.map((i) => `${i.label} ${pct(i.change)}`).join("\n")}`);
-    return b;
+    const x = (d) => 3 + ((at(d) - a) / (z - a || 1)) * (W - 9);
+    const y = (v) => 4 + (1 - (v - lo) / (hi - lo)) * (H - 8);
+    const line = m.points.map((p, i) => `${i ? "L" : "M"}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join("");
+    const area = `${line}L${x(m.points[m.points.length - 1][0]).toFixed(1)},${y(0).toFixed(1)}L${x(m.points[0][0]).toFixed(1)},${y(0).toFixed(1)}Z`;
+    const id = `clip-${m.key.replace(/[^a-z0-9가-힣]/g, "-")}`;
+    for (const [cls, top, h] of [["up", 0, y(0)], ["down", y(0), H - y(0)]]) {
+      const c = svg("clipPath", { id: `${id}-${cls}` });
+      c.append(svg("rect", { x: 0, y: top, width: W, height: Math.max(0, h) }));
+      s.append(c, svg("path", { d: area, class: `m-area ${cls}`, "clip-path": `url(#${id}-${cls})` }));
+    }
+    s.append(svg("line", { x1: 0, x2: W, y1: y(0), y2: y(0), class: "m-base" }));
+    for (const cls of ["up", "down"]) s.append(svg("path", { d: line, class: `m-line ${cls}`, "clip-path": `url(#${id}-${cls})` }));
+    const few = m.points.length < 8 ? m.points.slice(0, -1) : []; // 조사한 날이 드문드문하면 점으로 밝힌다
+    for (const p of few) s.append(svg("circle", { cx: x(p[0]), cy: y(p[1]), r: 2, class: `m-dot ${p[1] >= 0 ? "up" : "down"}` }));
+    const dot = svg("circle", { r: 3.5, class: "m-dot" });
+    const put = (p) => {
+      dot.setAttribute("cx", x(p[0]));
+      dot.setAttribute("cy", y(p[1]));
+      dot.setAttribute("class", `m-dot ${p[1] >= 0 ? "up" : "down"}`);
+    };
+    const last = m.points[m.points.length - 1];
+    put(last);
+    s.append(dot);
+    box.replaceChildren(s);
+    const cell = box.closest(".mid");
+    const move = (e) => {
+      const r = box.getBoundingClientRect();
+      const px = e.clientX - r.left;
+      const p = m.points.reduce((best, q) => (Math.abs(x(q[0]) - px) < Math.abs(x(best[0]) - px) ? q : best), last);
+      put(p);
+      showTip(e, `${m.label} · ${p[0]} (${wd(p[0])})\n한 달 전보다 ${pct(p[1])}\n\n지금 많이 팔린 품목\n${m.items.map((i) => `${i.label} ${pct(i.change)}`).join("\n")}`);
+      moveTip(e);
+    };
+    cell.addEventListener("mouseenter", move);
+    cell.addEventListener("mousemove", move);
+    cell.addEventListener("mouseleave", () => { put(last); hideTip(); });
   }
   function renderExplain(d) {
     const e = d.explain;
