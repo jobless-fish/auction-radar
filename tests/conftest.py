@@ -93,9 +93,9 @@ def carcass(no: int, hhmm: str, price: float, *, day: str = "2026-12-16", kind: 
 
 
 def survey(item: str, price: float, *, ww1: float | None = None, ymd: str = "20261215", se: str = "02", ctgry: str = "600", unit: str = "kg",
-           size: str = "1", vrty: str = "국산(냉장)", code: str | None = None, grd: str = "04") -> dict:
+           size: str = "1", vrty: str = "국산(냉장)", code: str | None = None, grd: str = "04", grd_nm: str = "상품") -> dict:
     return {"exmn_ymd": ymd, "se_cd": se, "se_nm": {"02": "중도매", "01": "소매"}[se], "ctgry_cd": ctgry, "ctgry_nm": "수산물", "item_cd": code or item,
-            "item_nm": item, "vrty_cd": "00", "vrty_nm": vrty, "grd_cd": grd, "grd_nm": "상품", "unit": unit, "unit_sz": size,
+            "item_nm": item, "vrty_cd": "00", "vrty_nm": vrty, "grd_cd": grd, "grd_nm": grd_nm, "unit": unit, "unit_sz": size,
             "exmn_dd_prc": str(price), "dd1_bfr_prc": str(price), "ww1_bfr_prc": "" if ww1 is None else str(ww1), "mm1_bfr_prc": str(price), "yy1_bfr_prc": "0"}
 
 

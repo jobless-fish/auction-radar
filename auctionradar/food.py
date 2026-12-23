@@ -41,6 +41,7 @@ READ_DAYS = 60  # 화면이 읽는 지난 날(달력 일)
 DAY_DONE_HOUR = 17  # 이 시각이 지나야 그날 경매가 다 모였다고 본다(가장 늦은 제주 돼지가 16시에 끝난다)
 SURVEY_CTGRY = {"600": "fish", "500": "meat"}  # 부류: 수산물, 축산물
 SURVEY_SERIES = 28
+HANJA = {"大": "대", "中": "중", "小": "소"}  # 조사가격의 크기 표기
 WHOLESALE = "02"  # 구분 코드: 중도매
 
 # (키, 이름, 축종, 고르는 조건). 같은 낙찰이 '한우 전체'와 '한우 1++'에 함께 들어간다
@@ -439,7 +440,7 @@ def _survey(conn: sqlite3.Connection, want: str) -> dict:
                 others.append({"se": orows[-1]["se_nm"], "price": _r(orows[-1]["price"] / od), "basis": ob})
         name = r["item_nm"] if r["vrty_nm"] in ("", r["item_nm"]) else f"{r['item_nm']} {r['vrty_nm']}"
         items.append({
-            "key": f"{want}:" + ":".join(key), "label": name, "grade": r["grd_nm"], "se": r["se_nm"], "watch": False, "basis": basis, "kind": "survey",
+            "key": f"{want}:" + ":".join(key), "label": name, "grade": HANJA.get(r["grd_nm"], r["grd_nm"]), "se": r["se_nm"], "watch": False, "basis": basis, "kind": "survey",
             "group": "수산물" if want == "fish" else "축산물", "date": r["exmn_date"], "today": {"price": at(r["price"]), "n": 1},
             "ago": {k: at(r[k]) for k in ("dd1", "ww1", "mm1", "yy1")}, "change": change, "others": others,
             "level": classify(prices.MIN_TODAY_TRADES, change, None, True, change is not None),

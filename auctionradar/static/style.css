@@ -485,6 +485,7 @@ h3.sub small { font-weight: 500; color: var(--text-3); margin-left: 4px; }
 .with-seg { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
 .with-seg .seg { margin: 0; }
 a.tile { text-decoration: none; }
+#pick-fish { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }  /* 품종·등급까지 적힌 긴 이름 */
 a.tile { display: flex; flex-wrap: wrap; justify-content: space-between; }
 a.tile strong { flex: 1 0 100%; overflow: hidden; text-overflow: ellipsis; }
 a.tile .chg { margin-left: auto; }

@@ -286,3 +286,9 @@ def test_hole_in_the_middle_is_not_called_whole(fake, conn, small, clock):
     clock.t = datetime(2026, 12, 16, 17, 1, tzinfo=KST).timestamp()
     c.food.poll_meat()
     assert conn.execute("SELECT closed, last_full_at FROM meat_state WHERE kind = 'cattle' AND trd_date = ?", (DAY,)).fetchone()[:] == (0, None)
+
+
+def test_same_name_items_carry_size_in_hangul(fake, conn, small, clock):
+    fake.recent = [survey("갈치", 29000, ww1=29000, grd="01", grd_nm="大"), survey("갈치", 24000, ww1=24000, grd="02", grd_nm="中")]
+    collector(fake, conn, small, clock).food.poll_survey()
+    assert sorted(i["label"] for i in food.snapshot(conn, int(clock.t))["fish"]["items"]) == ["갈치 국산(냉장) 대", "갈치 국산(냉장) 중"]
