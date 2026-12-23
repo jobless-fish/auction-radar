@@ -3,8 +3,10 @@
 고기 = 축산물품질평가원 실시간 소·돼지 경매. 낙찰 한 마리씩, 경매시각(시:분)과 원/kg 값이 온다.
 - 값은 부위가 아니라 지육(도축해 머리·내장 등을 뺀 몸통) 1kg 값이다. 하루 값은 무게로 가중한 평균이다.
 - API는 새 낙찰부터 번호(auctRank)를 매겨 준다. startNo·endNo는 그 번호 범위다. 그래서 1번부터 받다가
-  이미 가진 낙찰이 나오면 멈춘다(증분). 늦게 끼어든 낙찰은 meat_resync_every_s마다 끝까지 다시 받아 채운다.
-- 지난날은 작업마다 하루씩 거슬러 채운다. 끝난 날을 끝까지 받으면 닫고(closed) 다시 부르지 않는다.
+  이미 가진 낙찰이 나오면 멈춘다(증분). 늦게 끼어든 낙찰은 전체를 다시 받아 채운다.
+- 돼지는 한 번에 1,000마리까지 주지만 소는 얼마를 요청해도 10마리씩 준다(2026-12-23 확인). 그래서 돼지는
+  두 시간마다, 소는 경매가 끝난 뒤 한 번만 전체를 맞춘다. 끝까지 받은 날은 닫고(closed) 다시 부르지 않는다.
+- 지난날은 작업마다 하루씩 거슬러 채운다. 소는 낙찰 대신 평가원의 시장별 하루 평균(하루에 호출 1번)을 쓴다.
 - 값이 0인 행은 유찰로 보고 시세에서 뺀다. 돼지 평균은 탕박만, 등외를 빼고 낸다(다봄 화면과 같은 기준).
 
 수산물 = 한국농수산식품유통공사 도·소매 조사가격. 하루 한 번 조사한 평균이라 경매도 실시간도 아니다.
@@ -21,7 +23,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from statistics import median
 
-from . import prices
+from . import db, prices
 from .api import KatClient
 from .config import Settings
 from .db import num
@@ -30,7 +32,10 @@ from .prices import _quantile, _r, _sigma, _wavg, basis_of, classify
 from .timeutil import KST, kst_day, shift_day
 
 KINDS = ("cattle", "pig")
-MAX_PAGES = 60  # 하루치를 받다 끝없이 돌지 않게
+MAX_PAGES = 250  # 하루치를 받다 끝없이 돌지 않게
+SMALL_PAGE = 100  # 한 번에 이보다 적게 주면 끝까지 받기에 호출이 많이 든다
+FULL_COST = 180  # 마감 뒤 그날을 끝까지 다시 받는 데 남겨 둘 호출(소 10마리씩 1,500마리 + 여유)
+WHOLE = "closed = 1 AND last_full_at IS NOT NULL"  # 끝까지 받은 날. 나머지 날의 평균은 지난 값으로 쓰지 않는다
 READ_DAYS = 60  # 화면이 읽는 지난 날(달력 일)
 DAY_DONE_HOUR = 17  # 이 시각이 지나야 그날 경매가 다 모였다고 본다(가장 늦은 제주 돼지가 16시에 끝난다)
 SURVEY_CTGRY = {"600": "fish", "500": "meat"}  # 부류: 수산물, 축산물
@@ -126,6 +131,7 @@ class FoodCollector:
         size = self.s.meat_page_size if full else self.s.meat_poll_size
         start = 1
         seen: set[str] = set()
+        short = 0  # 요청보다 적게 온 앞쪽의 행 수
         while out.pages < MAX_PAGES:
             got = self.ek.fetch(kind, auctDate=day.replace("-", ""), startNo=str(start), endNo=str(start + size - 1))  # type: ignore[union-attr]
             out.pages += 1
@@ -135,6 +141,9 @@ class FoodCollector:
             if not got or not fresh:  # 끝에 닿았거나, 번호 범위를 무시하고 같은 쪽을 또 준다
                 out.full = True
                 break
+            if short or len(got) >= SMALL_PAGE:  # 적게 주고도 다음 쪽이 더 있으면, 그것이 한 번에 주는 상한이다
+                db.set_meta(self.conn, f"meat_cap_{kind}", str(max(short, len(got))))
+            short = len(got) if len(got) < size else 0
             new = self._store(fresh, now)
             out.rows += len(fresh)
             out.new += new
@@ -166,6 +175,18 @@ class FoodCollector:
         self.conn.executemany("INSERT INTO meat_daily (trd_date, kind, item, amount, base, n) VALUES (?, ?, ?, ?, ?, ?)",
                               [(day, kind, k, v[0], v[1], int(v[2])) for k, v in acc.items()])
 
+    def _state(self, kind: str, day: str) -> sqlite3.Row | None:
+        return self.conn.execute("SELECT * FROM meat_state WHERE trd_date = ? AND kind = ?", (day, kind)).fetchone()
+
+    def _close(self, kind: str, day: str) -> None:
+        self.conn.execute("UPDATE meat_state SET closed = 1 WHERE trd_date = ? AND kind = ?", (day, kind))
+        self.conn.commit()
+
+    def _small_pages(self, kind: str) -> bool:
+        """한 번에 몇 마리만 주는 자료인지(소는 얼마를 요청해도 10마리). 끝까지 받는 데 호출이 많이 든다."""
+        cap = db.get_meta(self.conn, f"meat_cap_{kind}")
+        return cap is not None and int(cap) < SMALL_PAGE
+
     def poll_meat(self) -> str:
         now = self._now()
         today = kst_day(now)
@@ -173,10 +194,18 @@ class FoodCollector:
         parts = []
         if self.s.meat_from_h <= hour < self.s.meat_until_h:
             for kind in KINDS:
-                st = self.conn.execute("SELECT last_full_at FROM meat_state WHERE trd_date = ? AND kind = ?", (today, kind)).fetchone()
-                full = st is None or not st[0] or now - st[0] >= self.s.meat_resync_every_s
+                name = "소" if kind == "cattle" else "돼지"
+                st = self._state(kind, today)
+                if st and st["closed"]:
+                    parts.append(f"{name} 마감 {st['rows']:,}")
+                    continue
+                done = hour >= DAY_DONE_HOUR
+                due = st is None or now - (st["last_full_at"] or 0) >= self.s.meat_resync_every_s
+                full = done or st is None or (due and not self._small_pages(kind))  # 쪽이 작으면 마감 뒤 한 번만 맞춘다
                 r = self._pull(kind, today, full=full)
-                parts.append(f"{'소' if kind == 'cattle' else '돼지'} 새 낙찰 {r.new:,}/오늘 {self._count(kind, today):,}{' (전체 맞춤)' if full else ''}")
+                if done and r.full:
+                    self._close(kind, today)
+                parts.append(f"{name} 새 낙찰 {r.new:,}/오늘 {self._count(kind, today):,}{' (전체 맞춤)' if full else ''}")
         else:
             parts.append("경매 시간 밖")
         back = self._backfill(today)
@@ -185,26 +214,48 @@ class FoodCollector:
         return " · ".join(parts)
 
     def _backfill(self, today: str) -> str:
-        """어제부터 거슬러, 아직 닫지 않은 하루를 끝까지 받는다. 오늘 남은 실시간 수집이 쓸 호출은 남겨 둔다."""
+        """어제부터 거슬러, 아직 닫지 않은 하루를 채운다. 오늘 남은 실시간 수집이 쓸 호출은 남겨 둔다."""
         now = datetime.fromtimestamp(self._now(), KST)
         left_h = max(0.0, self.s.meat_until_h - max(now.hour + now.minute / 60, self.s.meat_from_h))
-        reserve = left_h * 3600 / self.s.meat_every_s * len(KINDS) * 1.2 + 2 * MAX_PAGES
+        reserve = left_h * 3600 / self.s.meat_every_s * len(KINDS) * 1.2 + (FULL_COST if left_h else 0)
         used = self.conn.execute("SELECT COUNT(*) FROM calls WHERE kst_day = ? AND api LIKE 'meat.%'", (today,)).fetchone()[0]
         if used + reserve > self.s.meat_daily_budget:
             return ""
-        closed = {(r[0], r[1]) for r in self.conn.execute("SELECT trd_date, kind FROM meat_state WHERE closed = 1")}
+        ok = {(r[0], r[1]) for r in self.conn.execute(f"SELECT trd_date, kind FROM meat_state WHERE {WHOLE}")}
+        ok |= {(r[0], "cattle") for r in self.conn.execute("SELECT DISTINCT trd_date FROM meat_official")}
         for back in range(1, self.s.meat_backfill_days + 1):
             day = shift_day(today, -back)
-            todo = [k for k in KINDS if (day, k) not in closed]
+            todo = [k for k in KINDS if (day, k) not in ok]
             if not todo:
                 continue
             n = 0
             for kind in todo:
-                n += self._pull(kind, day, full=True).rows
-                self.conn.execute("UPDATE meat_state SET closed = 1 WHERE trd_date = ? AND kind = ?", (day, kind))
-                self.conn.commit()
-            return f"지난날 {day[5:]} {n:,}건 채움"
+                if self._small_pages(kind):
+                    n += self._official(day)
+                    continue
+                r = self._pull(kind, day, full=True)
+                n += r.rows
+                if r.full:
+                    self._close(kind, day)
+            return f"지난날 {day[5:]} {n:,}마리 채움"
         return ""
+
+    def _official(self, day: str) -> int:
+        """소의 지난날: 한 번 호출로 오는 시장별 하루 평균을 마릿수로 가중한다. 등급별 값과 무게는 없다."""
+        rows = self.ek.fetch("summary", auctDate=day.replace("-", ""))  # type: ignore[union-attr]
+        total = 0
+        out = []
+        for key, name in (("meat:hanwoo", "hanwoo"), ("meat:yukwoo", "yukwoo")):
+            amt = cnt = 0.0
+            for r in rows:
+                p, c = num(r.get(f"{name}AuctAmt")) or 0, num(r.get(f"{name}AuctCnt")) or num(r.get(f"{name}AuctexpectCnt")) or 0
+                if p > 0 and c > 0 and _date(r.get("auctDate")) in (day, None):
+                    amt, cnt = amt + p * c, cnt + c
+            total += int(cnt)
+            out.append((day, key, amt / cnt if cnt else 0.0, int(cnt)))  # 쉬는 날도 0으로 남겨 다시 묻지 않는다
+        self.conn.executemany("INSERT OR REPLACE INTO meat_official VALUES (?, ?, ?, ?)", out)
+        self.conn.commit()
+        return total
 
     # ---- 조사가격 -------------------------------------------------------------
     def poll_survey(self) -> str:
@@ -246,8 +297,14 @@ def _meat(conn: sqlite3.Connection, now: int) -> dict:
     cur = row[0]
     anchor = cur or today
     hist: dict[str, dict[str, tuple]] = defaultdict(dict)
-    for r in conn.execute("SELECT * FROM meat_daily WHERE trd_date >= ? AND trd_date < ? ORDER BY trd_date", (shift_day(anchor, -READ_DAYS), anchor)):
-        hist[r["item"]][r["trd_date"]] = (r["amount"], r["base"], r["n"])
+    span = (shift_day(anchor, -READ_DAYS), anchor)
+    whole = {(r[0], r[1]) for r in conn.execute(f"SELECT trd_date, kind FROM meat_state WHERE {WHOLE}")}
+    own = {(r["trd_date"], r["item"]): r for r in conn.execute("SELECT * FROM meat_daily WHERE trd_date >= ? AND trd_date < ?", span)
+           if (r["trd_date"], r["kind"]) in whole}
+    official = {(r["trd_date"], r["item"]): r for r in conn.execute("SELECT * FROM meat_official WHERE n > 0 AND trd_date >= ? AND trd_date < ?", span)}
+    for d, key in sorted(own.keys() | official.keys()):  # 끝까지 받은 낙찰이 먼저, 없으면 평가원의 하루 평균
+        r = own.get((d, key))
+        hist[key][d] = (_wavg(r["amount"], r["base"]), r["base"], r["n"], "meat") if r else (official[d, key]["price"], None, official[d, key]["n"], "official")
     live: dict[str, list[sqlite3.Row]] = defaultdict(list)
     n_rows = {"cattle": 0, "pig": 0}
     unsold = 0
@@ -265,7 +322,7 @@ def _meat(conn: sqlite3.Connection, now: int) -> dict:
 
     def build(key: str, label: str, kind: str) -> dict:
         past = hist[key]
-        series = [{"d": d, "p": _r(_wavg(a, b)), "src": "meat", "n": n} for d, (a, b, n) in past.items() if n >= prices.MIN_TODAY_TRADES][-prices.SERIES_DAYS:]
+        series = [{"d": d, "p": _r(p), "src": src, "n": n} for d, (p, _, n, src) in past.items() if n >= prices.MIN_TODAY_TRADES][-prices.SERIES_DAYS:]
         base_days = series[-prices.USUAL_DAYS:]
         usual = None
         if len(base_days) >= prices.MIN_USUAL_DAYS:
@@ -295,7 +352,7 @@ def _meat(conn: sqlite3.Connection, now: int) -> dict:
             markets = [{"name": k, "p": _r(_wavg(a, b)), "n": n, "share": round(b / base, 4)}
                        for k, (a, b, n) in sorted(by_market.items(), key=lambda kv: -kv[1][1])[:prices.TOP_MARKETS]]
             series.append({"d": cur, "p": today_d["price"], "src": "live", "n": len(pts)})
-            same = [b for d, (_, b, _n) in past.items() if prices.day_kind(d) == prices.day_kind(cur)][-prices.USUAL_DAYS:]
+            same = [b for d, (_, b, _n, _s) in past.items() if b and prices.day_kind(d) == prices.day_kind(cur)][-prices.USUAL_DAYS:]
             vol = {"now": round(base, 1), "usual": None, "days": len(same), "change": None, "level": None, "done": done}
             if len(same) >= prices.MIN_USUAL_DAYS:
                 vol["usual"] = round(median(same), 1)

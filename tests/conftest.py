@@ -137,7 +137,8 @@ class FakeKat:
             ],
         }
         self.meat: dict[tuple[str, str], list[dict]] = {}  # (cattle|pig, 날짜) → 낙찰된 순서
-        self.meat_cap: int | None = None  # 한 번에 주는 행 상한 흉내
+        self.meat_cap: int | dict | None = None  # 한 번에 주는 행 상한 흉내
+        self.meat_summary: dict[str, list[dict]] = {}  # 날짜 → 시장별 하루 평균
         self.meat_error: httpx.Response | None = None
         self.recent: list[dict] = []  # 도·소매 조사가격
         self.calls: list[tuple[str, dict]] = []
@@ -163,10 +164,14 @@ class FakeKat:
             if self.meat_error is not None:
                 return self.meat_error
             d = q["auctDate"]
+            cap = self.meat_cap if not isinstance(self.meat_cap, dict) else self.meat_cap.get(request.url.path.rsplit("/", 1)[-1])
             rows_ = self.meat.get((request.url.path.rsplit("/", 1)[-1], f"{d[:4]}-{d[4:6]}-{d[6:]}"), [])[::-1]  # 새 낙찰이 1번
             a, b = int(q["startNo"]), int(q["endNo"])
-            cut = rows_[a - 1:b][:self.meat_cap]
+            cut = rows_[a - 1:b][:cap]
             return ekape_xml([{**r, "auctRank": str(a + i)} for i, r in enumerate(cut)])
+        if request.url.path.endswith("/service/user/grade/liveauct"):
+            d = q["auctDate"]
+            return ekape_xml(self.meat_summary.get(f"{d[:4]}-{d[4:6]}-{d[6:]}", []))
         page = int(q.get("pageNo", 1))
         rows = int(q.get("numOfRows", 10))
         if (self.slow_rows and rows >= self.slow_rows) or (self.slow_if and self.slow_if(request.url.path, q)):

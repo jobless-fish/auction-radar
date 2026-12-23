@@ -10,7 +10,7 @@ from pathlib import Path
 from .api import ApiError
 from .timeutil import kst_day, parse_kst
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
@@ -352,6 +352,12 @@ CREATE TABLE IF NOT EXISTS meat_state (
     last_poll_at  INTEGER NOT NULL, last_full_at INTEGER,
     closed        INTEGER NOT NULL DEFAULT 0,  -- 끝난 날을 끝까지 받았으면 1
     PRIMARY KEY (trd_date, kind)
+);
+
+-- 평가원이 낸 하루 평균(시장별 평균을 마릿수로 가중). 낙찰을 다 받지 못한 지난날에 쓴다
+CREATE TABLE IF NOT EXISTS meat_official (
+    trd_date  TEXT NOT NULL, item TEXT NOT NULL, price REAL NOT NULL, n INTEGER NOT NULL,
+    PRIMARY KEY (trd_date, item)
 );
 
 -- 도·소매 조사가격(하루 한 번) 가운데 수산물·축산물. 값은 조사 단위(unit_sz × unit) 그대로

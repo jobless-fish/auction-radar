@@ -83,7 +83,7 @@ def test_backfills_one_past_day_per_run_then_stops(fake, conn, small, clock):
     c = collector(fake, conn, small, clock)
     clock.t = datetime(2026, 12, 16, 20, 0, tzinfo=KST).timestamp()  # 경매 시간 밖에도 지난날은 채운다
     texts = [c.food.poll_meat() for _ in range(4)]
-    assert [t.split(" · ")[1:] for t in texts] == [["지난날 12-15 5건 채움"], ["지난날 12-14 5건 채움"], ["지난날 12-13 5건 채움"], []]
+    assert [t.split(" · ")[1:] for t in texts] == [["지난날 12-15 5마리 채움"], ["지난날 12-14 5마리 채움"], ["지난날 12-13 5마리 채움"], []]
     assert not meat_calls(fake)  # 오늘 것은 부르지 않는다
     n = len(fake.calls)
     c.food.poll_meat()
@@ -207,4 +207,48 @@ def test_backfill_leaves_budget_for_live(fake, conn, small, clock):
     clock.t = datetime(2026, 12, 16, 9, 0, tzinfo=KST).timestamp()
     assert "지난날" not in c.food.poll_meat()  # 아침: 남은 실시간 몫이 더 크다
     clock.t = datetime(2026, 12, 16, 19, 0, tzinfo=KST).timestamp()
-    assert "지난날 12-15 5건 채움" in c.food.poll_meat()
+    assert "지난날 12-15 5마리 채움" in c.food.poll_meat()
+
+
+def test_small_cattle_pages_full_once_after_close_and_official_history(fake, conn, small, clock):
+    """소가 10마리씩만 올 때처럼: 낮에는 증분만, 17시 뒤 한 번 전체, 지난날은 평가원의 하루 평균으로."""
+    s = replace(small, meat_page_size=1000, meat_poll_size=200, meat_backfill_days=4)
+    fake.meat_cap = {"cattle": 2}
+    clock.t = datetime(2026, 12, 16, 11, 0, tzinfo=KST).timestamp()
+    rows = fake.meat[("cattle", DAY)] = [carcass(i, f"10{i:02d}", 22000) for i in range(9)]
+    for b in range(1, 5):
+        d = shift_day(DAY, -b)
+        fake.meat[("pig", d)] = [carcass(i, "0900", 5000, day=d, kind="pig", grade="1", weight=90) for i in range(6)]
+        fake.meat_summary[d] = [
+            {"abattNm": "가", "auctDate": d.replace("-", "."), "hanwooAuctAmt": "20000", "hanwooAuctCnt": "30", "yukwooAuctAmt": "0", "yukwooAuctCnt": "0"},
+            {"abattNm": "나", "auctDate": d.replace("-", "."), "hanwooAuctAmt": "24000", "hanwooAuctCnt": "10", "yukwooAuctAmt": "12,000", "yukwooAuctCnt": "0", "yukwooAuctexpectCnt": "7"}]
+    c = collector(fake, conn, s, clock)
+    c.food.poll_meat()  # 첫 수집은 끝까지, 이때 상한을 알아챈다
+    assert c.food._small_pages("cattle") and not c.food._small_pages("pig")
+    clock.t += s.meat_resync_every_s + 60
+    fake.calls.clear()
+    c.food.poll_meat()
+    assert len(meat_calls(fake)) == 1  # 두 시간이 지나도 소는 전체를 다시 받지 않는다
+    rows.insert(0, carcass(50, "0959", 22000))
+    clock.t = datetime(2026, 12, 16, 17, 1, tzinfo=KST).timestamp()
+    c.food.poll_meat()
+    assert conn.execute("SELECT rows, closed FROM meat_state WHERE trd_date = ? AND kind = 'cattle'", (DAY,)).fetchone()[:] == (10, 1)
+    fake.calls.clear()
+    assert "소 마감 10" in c.food.poll_meat() and not meat_calls(fake)
+    c.food.poll_meat()
+    assert not any(p.endswith("/liveauct/cattle") for p, _ in fake.calls)
+    snap = food.snapshot(conn, int(clock.t))
+    han = item(snap, "meat:hanwoo")
+    assert han["usual"]["price"] == 21000 and han["usual"]["days"] == 4 and {p["src"] for p in han["series"]} == {"official", "live"}
+    assert item(snap, "meat:yukwoo")["usual"]["price"] == 12000
+    assert item(snap, "meat:hanwoo-1p")["usual"] is None and item(snap, "meat:pig")["usual"]["price"] == 5000
+
+
+def test_half_collected_past_day_is_not_used(fake, conn, small, clock):
+    """중간에 끊겨 끝까지 못 받은 날은 평소 계산에 쓰지 않고 다시 채운다."""
+    conn.execute("INSERT INTO meat_daily VALUES ('2026-12-15', 'cattle', 'meat:hanwoo', 9e9, 1e5, 500)")
+    conn.execute("INSERT INTO meat_state VALUES ('2026-12-15', 'cattle', 500, 0, NULL, 1)")
+    assert item(food.snapshot(conn, int(clock.t)), "meat:hanwoo")["series"] == []
+    fake.meat[("cattle", "2026-12-15")] = [carcass(i, "1000", 20000, day="2026-12-15") for i in range(6)]
+    collector(fake, conn, small, clock).food.poll_meat()
+    assert [p["p"] for p in item(food.snapshot(conn, int(clock.t)), "meat:hanwoo")["series"]] == [20000]
