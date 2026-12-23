@@ -36,7 +36,7 @@ from .trend import BASE_FROM, BASE_TO, MIN_DAY_SHARE
 KINDS = ("cattle", "pig")
 MAX_PAGES = 250  # 하루치를 받다 끝없이 돌지 않게
 SMALL_PAGE = 100  # 한 번에 이보다 적게 주면 끝까지 받기에 호출이 많이 든다
-DAY_COST = 350  # 소의 하루치 낙찰을 받는 데 남겨 둘 호출(많은 날 3,500마리를 10마리씩)
+DAY_COST = 350  # 소의 하루치 낙찰을 다 받는 데 들 수 있는 호출(3,500마리를 10마리씩)
 MISS_OK = 0.02  # 이만큼까지 빠진 날은 다 받은 날로 친다
 OFFICIAL_PER_RUN = 10
 SUMMARY_DAYS = 7  # 시장별 경매시황에 값이 남아 있는 날 (2026-12-23 확인)
@@ -138,6 +138,7 @@ class MeatPass:
 class FoodCollector:
     def __init__(self, conn: sqlite3.Connection, ekape: EkapeClient | None, kat: KatClient, s: Settings, now: Callable[[], float]):
         self.conn, self.ek, self.kat, self.s, self._now = conn, ekape, kat, s, now
+        self.live_calls = 0
 
     # ---- 소·돼지 ------------------------------------------------------------
     def _store(self, rows: list[dict], now: int) -> int:
@@ -239,6 +240,7 @@ class FoodCollector:
         today = kst_day(now)
         hour = datetime.fromtimestamp(now, KST).hour
         parts = [t for t in (self._fill_official(today),) if t]
+        before = self._used()
         if self.s.meat_from_h <= hour < self.s.meat_until_h:
             for kind in KINDS:
                 name = "소" if kind == "cattle" else "돼지"
@@ -259,16 +261,39 @@ class FoodCollector:
                 parts.append(f"{name} 새 낙찰 {r.new:,}/오늘 {self._count(kind, today):,}{' (전체 맞춤)' if full else ''}")
         else:
             parts.append("경매 시간 밖")
+        self.live_calls = self._used() - before  # 지난날 채우기를 뺀, 오늘 낙찰을 보는 데 쓴 호출
         parts += [t for t in (self._backfill(today),) if t]
         return " · ".join(parts)
 
+    def _used(self) -> int:
+        return db.used_today(self.conn, "meat", int(self._now()))
+
+    def pages_ahead(self) -> float:
+        """오늘 앞으로 올 낙찰을 받는 데 들 쪽수. 한 번에 몇 마리만 주는 자료는 마릿수만큼 호출이 더 든다. 가장 많던 날만큼 온다고 본다."""
+        today, n = kst_day(self._now()), 0.0
+        for kind in KINDS:
+            if self._small_pages(kind):
+                most = self.conn.execute("SELECT MAX(rows) FROM meat_state WHERE kind = ?", (kind,)).fetchone()[0] or 0
+                n += max(0, most - self._count(kind, today)) / int(db.get_meta(self.conn, f"meat_cap_{kind}") or 1)
+        return n
+
+    def _spare(self, cost: int) -> bool:
+        """지난날을 채우는 데 cost번을 써도 오늘 낙찰을 볼 몫이 남는지.
+        경매 전에는 하루 몫의 일부만, 경매 시간에는 마감까지 볼 몫을 뺀 나머지만, 마감 뒤에는 남은 것을 쓴다."""
+        now = datetime.fromtimestamp(self._now(), KST)
+        hour = now.hour + now.minute / 60
+        used = self._used() + cost
+        if hour < self.s.meat_from_h:
+            return used <= self.s.meat_daily_budget * self.s.night_backfill_share
+        left_h = max(0.0, self.s.meat_until_h - hour)
+        ahead = left_h * 3600 / self.s.meat_every_s * len(KINDS) + (self.pages_ahead() if left_h else 0)
+        return used + ahead * 1.1 <= self.s.meat_daily_budget * (1 - self.s.pace_keep)
+
     def _backfill(self, today: str) -> str:
         """어제부터 거슬러, 아직 닫지 않은 하루를 채운다. 오늘 남은 실시간 수집이 쓸 호출은 남겨 둔다."""
-        now = datetime.fromtimestamp(self._now(), KST)
-        left_h = max(0.0, self.s.meat_until_h - max(now.hour + now.minute / 60, self.s.meat_from_h))
-        reserve = left_h * 3600 / self.s.meat_every_s * len(KINDS) * 1.2 + (DAY_COST if left_h else 0)
-        used = self.conn.execute("SELECT COUNT(*) FROM calls WHERE kst_day = ? AND api LIKE 'meat.%'", (today,)).fetchone()[0]
-        if used + reserve > self.s.meat_daily_budget:
+        # 소를 한 번에 몇 마리씩 주는지 아직 모르면, 하루를 받는 데 많이 들 수 있다고 보고 마감 뒤로 미룬다
+        unsure = db.get_meta(self.conn, "meat_cap_cattle") is None and datetime.fromtimestamp(self._now(), KST).hour < self.s.meat_until_h
+        if not self._spare(DAY_COST if unsure else 10):
             return ""
         ok = {(r[0], r[1]) for r in self.conn.execute(f"SELECT trd_date, kind FROM meat_state WHERE {WHOLE}")}
         for back in range(1, self.s.meat_backfill_days + 1):
@@ -297,8 +322,7 @@ class FoodCollector:
         want = [d for b in range(1, self.s.meat_backfill_days + 1) if (d := shift_day(today, -b)) not in have]
         first = [d for d in want if shift_day(today, -BASE_FROM) <= d <= shift_day(today, -BASE_TO)]
         todo = (first or want)[:OFFICIAL_PER_RUN]
-        used = self.conn.execute("SELECT COUNT(*) FROM calls WHERE kst_day = ? AND api LIKE 'meat.%'", (today,)).fetchone()[0]
-        if not todo or used + 3 * len(todo) + (0 if first else 100) > self.s.meat_daily_budget:
+        if not todo or not self._spare(3 * len(todo)):
             return ""
         n = 0
         for done, d in enumerate(todo):

@@ -89,7 +89,7 @@ def make_client(
 
 def make_ekape(key: str, conn: sqlite3.Connection, s: Settings, *, transport=None, now=time.time) -> EkapeClient:
     def allow(api: str) -> None:
-        used = conn.execute("SELECT COUNT(*) FROM calls WHERE kst_day = ? AND api LIKE 'meat.%'", (kst_day(now()),)).fetchone()[0]
+        used = db.used_today(conn, "meat", int(now()))
         if used >= s.meat_daily_budget:
             raise ApiError("budget", api, f"오늘 {used}회 호출해 예산 {s.meat_daily_budget}회를 다 썼습니다")
 

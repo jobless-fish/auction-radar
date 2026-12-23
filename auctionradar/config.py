@@ -46,8 +46,10 @@ class Settings:
     # 실시간: 자정을 넘는 야간 경매가 있어 어제(정오 전까지)와 내일(18시부터) 날짜도 함께 본다
     poll_yesterday_until_h: int = 12
     poll_tomorrow_from_h: int = 18
-    # 실시간 호출을 오늘 예산의 이만큼 넘게 썼으면 전체 재동기화를 건너뛰고 증분만 한다
-    resync_budget_share: float = 0.7
+    # 하루 호출 몫을 시간에 고르게 나눠 쓴다: 남은 몫을 남은 시간으로 나눠 간격을 늘리되, 아무리 모자라도 이 간격으로는 부른다
+    pace_max_s: int = 3600
+    pace_keep: float = 0.03  # 끝까지 비워 두는 몫(다시 부르기·마감 확인용)
+    night_backfill_share: float = 0.1  # 소·돼지: 경매가 열리기 전 지난날 채우기에 쓸 수 있는 몫
     # 소·돼지 경매: 새 낙찰부터 번호로 받는다. 경매 시간(가장 이른 7시~늦은 16시대)에만 부른다
     meat_every_s: int = 180
     meat_from_h: int = 7

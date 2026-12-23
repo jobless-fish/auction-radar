@@ -614,6 +614,13 @@ def calls_today(conn: sqlite3.Connection, api: str, now: int) -> int:
     return conn.execute("SELECT COUNT(*) FROM calls WHERE kst_day = ? AND api = ?", (kst_day(now), api)).fetchone()[0]
 
 
+def used_today(conn: sqlite3.Connection, group: str, now: int) -> int:
+    """작업 묶음이 오늘 쓴 호출. 소·돼지는 여러 기능을 합쳐 한 몫으로 센다."""
+    if group == "meat":
+        return conn.execute("SELECT COUNT(*) FROM calls WHERE kst_day = ? AND api LIKE 'meat.%'", (kst_day(now),)).fetchone()[0]
+    return calls_today(conn, {"survey": "recent"}.get(group, group), now)
+
+
 def get_meta(conn: sqlite3.Connection, key: str) -> str | None:
     row = conn.execute("SELECT v FROM meta WHERE k = ?", (key,)).fetchone()
     return row[0] if row else None

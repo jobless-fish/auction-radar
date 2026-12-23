@@ -210,6 +210,39 @@ def test_backfill_leaves_budget_for_live(fake, conn, small, clock):
     assert "지난날 12-15 5마리 채움" in c.food.poll_meat()
 
 
+def test_heavy_day_never_runs_out(fake, conn, small, clock):
+    """소 4,300마리를 10마리씩만 주는 날에도, 하루 900번으로 경매가 끝날 때까지 멈추지 않는다."""
+    s = replace(small, meat_page_size=1000, meat_poll_size=200, meat_backfill_days=30)
+    fake.meat_cap = {"cattle": 10}
+    for b in range(1, 4):
+        d = shift_day(DAY, -b)
+        fake.meat[("cattle", d)] = [carcass(i, "1000", 20000, day=d) for i in range(4300)]
+        conn.execute("INSERT INTO meat_state VALUES (?, 'cattle', 4300, 0, NULL, 0)", (d,))
+        fake.meat[("pig", d)] = [carcass(i, "1000", 5000, day=d, kind="pig", grade="1", weight=90) for i in range(100)]
+    conn.execute("INSERT INTO meta (k, v) VALUES ('meat_cap_cattle', '10')")
+    start = datetime(2026, 12, 16, 0, 5, tzinfo=KST).timestamp()
+    opens, shuts, end = start + 8.5 * 3600, start + 15 * 3600, start + 23.8 * 3600
+    clock.t = start
+    r = Runner(conn, collector(fake, conn, s, clock), s, now=clock)
+    meat = next(j for j in r.jobs if j.name == "meat")
+    rows = fake.meat[("cattle", DAY)] = []
+    gaps, before7, last = [], None, start
+    while clock.t < end:
+        want = int(4300 * min(1.0, max(0.0, (clock.t - opens) / (shuts - opens))))
+        rows.extend(carcass(i, "1000", 20000) for i in range(len(rows), want))
+        r.run_job(meat)
+        assert meat.streak == 0, meat.last_error
+        gaps.append(clock.t - last)
+        last = clock.t
+        if clock.t < start + 6.9 * 3600:
+            before7 = r.col.food._used()
+        clock.t = max(meat.next_at, clock.t + 60)
+    assert max(gaps) <= 8 * 60  # 가장 길어도 8분 안에 다시 본다
+    assert 0 < before7 <= 90 and r.col.food._used() < 900
+    assert conn.execute("SELECT rows, closed FROM meat_state WHERE trd_date = ? AND kind = 'cattle'", (DAY,)).fetchone()[:] == (4300, 1)
+    print(before7, r.col.food._used(), max(gaps))
+
+
 def test_small_cattle_pages_tail_check_and_official_history(fake, conn, small, clock):
     """소가 10마리씩만 올 때처럼: 낮에는 증분만, 17시 뒤 끝 번호와 견줘 닫고, 지난날은 평가원의 하루 평균으로."""
     s = replace(small, meat_page_size=1000, meat_poll_size=200, meat_backfill_days=4)

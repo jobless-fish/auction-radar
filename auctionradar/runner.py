@@ -8,7 +8,8 @@
 - 인증키 문제: 모든 작업을 한 시간 쉬었다 다시 본다(포털 반영이 늦는 경우가 있다).
   소·돼지와 조사가격은 활용신청이 따로라, 그 작업만 쉰다(채소 수집은 그대로 간다).
 - 포털 한도·스스로 정한 예산을 다 썼으면: 그 작업은 다음 날(KST 자정 5분 뒤)까지 쉰다.
-- 실시간 호출을 예산의 70% 넘게 썼으면 전체 재동기화를 건너뛰고 증분만 한다.
+  이 일이 생기지 않도록 하루 몫을 시간에 고르게 나눠 쓴다: 남은 몫을 남은 시간으로 나눠, 모자라면 간격을 늘린다(늦어도 한 시간에 한 번).
+- 전체 재동기화와 지난 정산 채우기처럼 미뤄도 되는 일은 지금까지의 몫보다 덜 썼을 때만 한다.
 
 루프의 상태는 DB meta('runner')에 JSON으로 남기고, 운영 화면이 그것을 읽는다. 1분마다 심장 박동을 남겨
 화면이 "수집기가 멈췄는지"를 알 수 있게 한다.
@@ -23,6 +24,8 @@ import sqlite3
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, fields
+from datetime import datetime
+from statistics import median
 
 from . import db, forecast, orders, prices
 from .api import KIND_LABEL, ApiError
@@ -32,8 +35,11 @@ from .timeutil import KST, kst_day, shift_day
 
 log = logging.getLogger("auction-radar.run")
 
+COSTS = 9  # 한 번에 드는 호출 수를 어림할 때 보는 최근 실행 수
 HEARTBEAT_S = 60  # 할 일이 없어도 이 간격으로 깨어나 상태를 남긴다
 META_KEY = "runner"
+MEAT_LOOK = 2.5  # 소·돼지를 한 번 들여다보는 데 드는 호출(새 낙찰이 없어도 소 1, 돼지 1, 반쯤 찬 쪽)
+PACED = ("realtime", "meat", "settle", "survey")  # 하루 호출 몫을 나눠 쓰는 작업. 코드표는 하루 한 번이라 뺀다
 
 
 @dataclass
@@ -56,6 +62,7 @@ class Job:
     last_error_code: str = ""  # 포털 결과 코드(05 등). 화면에 짧게 보일 때 쓴다
     solo: bool = False  # 활용신청이 따로인 자료: 인증키 문제가 나도 이 작업만 쉰다
     hold: str = ""  # 쉬는 까닭(한도·예산)
+    costs: list[int] = field(default_factory=list)  # 최근 몇 번 실행에 든 호출 수
 
     def public(self) -> dict:
         d = {f.name: getattr(self, f.name) for f in fields(self) if f.name != "fn"}
@@ -133,9 +140,42 @@ class Runner:
             for k in ("last_run_at", "last_ok_at", "last_ms", "last_result", "last_error", "last_error_kind", "last_error_code"):
                 if o.get(k) is not None:
                     setattr(job, k, o[k])
+            job.costs = [int(c) for c in o.get("costs") or []][-COSTS:]
             job.streak = int(o.get("streak") or 0)
             if not job.streak:
                 job.next_at = float(o.get("next_at") or 0)
+
+    # ---- 하루 몫 나눠 쓰기 ----------------------------------------------------
+    def _budget(self, api: str) -> int:
+        return self.s.meat_daily_budget if api == "meat" else self.s.daily_call_budget
+
+    def _room(self, api: str) -> int:
+        """하루 몫을 24시간에 고르게 나눴을 때 지금까지의 몫(한 시간 앞당겨 준다)에서 쓴 것을 뺀 수. 미뤄도 되는 일에 쓴다."""
+        now = self._now()
+        gone = 86400 - (next_kst_midnight(now) - now)
+        return int(self._budget(api) * min(1.0, (gone + 3600) / 86400)) - db.used_today(self.conn, api, int(now))
+
+    def _batch(self) -> int:
+        return max(0, min(self.s.settle_backfill_batch, self._room("settle")))
+
+    def _every(self, job: Job) -> float:
+        """다음 차례까지의 초. 이대로 부르면 하루 몫이 모자랄 때만 남은 시간에 맞춰 늘린다."""
+        if job.name not in PACED or not job.costs:
+            return job.every_s
+        now = self._now()
+        end = next_kst_midnight(now)
+        if job.name == "meat":  # 경매 시간에만 부르므로 그 시간 안에서 나눈다
+            hour = datetime.fromtimestamp(now, KST).hour
+            if not self.s.meat_from_h <= hour < self.s.meat_until_h:
+                return job.every_s
+            end -= (24 - self.s.meat_until_h) * 3600
+        left = self._budget(job.api) * (1 - self.s.pace_keep) - db.used_today(self.conn, job.api, int(now))
+        need = (end - now) * max(1, median(job.costs)) / left if left > 0 else self.s.pace_max_s
+        if job.name == "meat":  # 새 낙찰을 받는 쪽수는 간격과 상관없이 든다. 그 몫을 먼저 떼고, 들여다보는 데 드는 호출만 나눈다
+            ahead = self.col.food.pages_ahead()  # type: ignore[union-attr]
+            if 0 < ahead < left:
+                need = min(need, (end - now) * MEAT_LOOK / (left - ahead))
+        return max(job.every_s, min(need, self.s.pace_max_s))
 
     # ---- 작업 -------------------------------------------------------------
     def _codes(self) -> str:
@@ -144,8 +184,7 @@ class Runner:
 
     def _realtime(self) -> str:
         now = self._now()
-        used = db.calls_today(self.conn, "realtime", int(now))
-        allow = used < self.s.daily_call_budget * self.s.resync_budget_share
+        allow = self._room("realtime") > 0
         parts = []
         for day in poll_days(now, self.s):
             for r in self.col.poll(day, allow_resync=allow):  # type: ignore[union-attr]
@@ -153,7 +192,7 @@ class Runner:
                 extra = f" · 재동기화에서 처음 본 행 {r.missed}" if r.mode == "resync" else ""
                 parts.append(f"{day[5:]} {scope} {_MODE.get(r.mode, r.mode)} 새 행 {r.new:,}/전체 {r.total:,}{extra}")
         if not allow:
-            parts.append(f"예산 {self.s.resync_budget_share:.0%} 넘어 재동기화 건너뜀")
+            parts.append("지금까지의 호출 몫을 넘어 재동기화 건너뜀")
         return " · ".join(parts)
 
     def _settle(self) -> str:
@@ -169,13 +208,13 @@ class Runner:
                 refreshed += 1
                 new += r.new
         again = col.recheck_settle(end_day=shift_day(today, -(self.s.settle_refresh_days + 1)), days=self.s.settle_recheck_days,
-                                   limit=self.s.settle_backfill_batch)
+                                   limit=self._batch())
         new += sum(r.new for r in again)
         back = col.backfill_settle(
             self.s.settle_backfill_days,
             end_day=shift_day(today, -(self.s.settle_refresh_days + 1)),
             markets=markets,
-            limit=self.s.settle_backfill_batch,
+            limit=self._batch(),
         )
         filled = [r for r in back if not r.skipped]
         new += sum(r.new for r in filled)
@@ -217,6 +256,7 @@ class Runner:
         job.last_run_at = int(now)
         job.runs += 1
         t0 = time.monotonic()
+        before = db.used_today(self.conn, job.api, int(now)) if job.name in PACED else 0
         try:
             result = job.fn()
         except ApiError as e:
@@ -250,8 +290,15 @@ class Runner:
             job.streak = 0
             job.hold = ""
             job.last_ok_at = int(self._now())
+            if job.name in PACED:
+                cost = self.col.food.live_calls if job.name == "meat" else db.used_today(self.conn, job.api, int(now)) - before  # type: ignore[union-attr]
+                if cost > 0:
+                    job.costs = [*job.costs, cost][-COSTS:]
+            every = self._every(job)
+            if every > job.every_s * 1.05:
+                result = f"하루 몫에 맞춰 {every / 60:.0f}분 간격 · {result}"
             job.last_result = result[:400]
-            job.next_at = now + job.every_s
+            job.next_at = now + every
             log.info("%s: %s", job.label, job.last_result)
         finally:
             job.last_ms = int((time.monotonic() - t0) * 1000)

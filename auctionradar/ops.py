@@ -58,6 +58,9 @@ def health(runner: dict | None, now: int) -> dict:
     if rt.get("streak"):
         return {"level": "warn", "text": f"실시간 경매 {rt['streak']}회 연속 실패({why(rt)}): 간격을 늘려 다시 시도 중"}
     failing = [j for j in jobs.values() if j.get("streak")]
+    spent = [j for j in failing if j.get("last_error_kind") in ("budget", "quota")]
+    if spent and len(spent) == len(failing):
+        return {"level": "warn", "text": f"{'·'.join(j.get('label') or j['name'] for j in spent)}: 오늘 호출 몫을 다 써 0시 5분에 이어 받음"}
     if failing:
         names = "·".join(f"{j.get('label') or j['name']} {j['streak']}회" for j in failing)
         return {"level": "warn", "text": f"{names} 연속 실패({why(failing[0])}): 간격을 늘려 다시 시도 중"}

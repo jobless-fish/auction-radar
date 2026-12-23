@@ -166,9 +166,41 @@ def test_resync_skipped_when_budget_mostly_used(fake, conn, settings, clock):
     r.step()  # 처음: 전체
     for _ in range(80):
         db.record_call(conn, int(clock.t), "realtime", {}, None, 0, 0, 10)
-    clock.t += s.poll_every_s
+    clock.t = job(r, "realtime").next_at  # 모자란 몫에 맞춰 늘어난 다음 차례
     r.step()
     assert "증분" in job(r, "realtime").last_result and "재동기화 건너뜀" in job(r, "realtime").last_result
+
+
+def test_busy_day_stretches_interval_instead_of_stopping(fake, conn, settings, clock):
+    """하루 몫이 모자라면 멈추지 않고 간격을 늘려 자정까지 간다."""
+    s = replace(settings, daily_call_budget=200)
+    fake.realtime["2026-12-16"] = [trade(i) for i in range(4)]
+    r = make(fake, conn, s, clock)
+    end = next_kst_midnight(clock.t)
+    oks = []
+    while clock.t < end - 60:
+        r.run_job(job(r, "realtime"))
+        assert job(r, "realtime").streak == 0
+        oks.append(clock.t)
+        clock.t = job(r, "realtime").next_at
+    gaps = [b - a for a, b in zip(oks, oks[1:])]
+    assert max(gaps) <= s.pace_max_s and max(gaps) > s.poll_every_s and end - oks[-1] <= s.pace_max_s
+    assert "하루 몫에 맞춰" in job(r, "realtime").last_result
+    used = db.used_today(conn, "realtime", int(end - 60))
+    assert 150 < used < 200
+    again = make(fake, conn, s, clock)  # 다시 시작해도 한 번에 드는 수를 기억한다
+    r.save()
+    again._restore(load_status(conn))
+    assert job(again, "realtime").costs == job(r, "realtime").costs
+
+
+def test_settle_backfill_waits_for_its_share(fake, conn, settings, clock):
+    r = make(fake, conn, replace(settings, daily_call_budget=2400), clock)
+    room = r._room("settle")
+    assert 0 < room < 2400 and r._batch() == min(settings.settle_backfill_batch, room)
+    for _ in range(room):
+        db.record_call(conn, int(clock.t), "settle", {}, None, 0, 0, 10)
+    assert r._batch() == 0
 
 
 def test_no_key_waits_and_says_so(conn, settings, clock):
