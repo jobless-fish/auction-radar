@@ -84,6 +84,26 @@ def settle_row(i: int, day: str = "2026-12-15", market: str = "110001") -> dict:
     }
 
 
+def carcass(no: int, hhmm: str, price: float, *, day: str = "2026-12-16", kind: str = "cattle", grade: str = "1+B", breed: str = "한우",
+            weight: float = 400, market: str = "가상축산", skin: str = "Y") -> dict:
+    """소·돼지 낙찰 한 마리. 응답 모양은 명세(15058822)와 서버에서 받아 본 항목을 따르고, 값은 지어낸 것이다."""
+    r = {"abattCode": "0000", "abattNm": market, "abattDate": day.replace("-", "."), "abattNo": str(no), "auctDate": day.replace("-", "."),
+         "auctTime": hhmm, "auctAmt": f"{price:,.0f}", "gradeNm": grade, "judgeSexNm": "암", "weight": f"{weight:g}"}
+    return r | ({"judgeBreedNm": breed} if kind == "cattle" else {"skinYn": skin, "skinYnNm": "탕박" if skin == "Y" else "박피"})
+
+
+def survey(item: str, price: float, *, ww1: float | None = None, ymd: str = "20261215", se: str = "02", ctgry: str = "600", unit: str = "kg",
+           size: str = "1", vrty: str = "국산(냉장)", code: str | None = None, grd: str = "04") -> dict:
+    return {"exmn_ymd": ymd, "se_cd": se, "se_nm": {"02": "중도매", "01": "소매"}[se], "ctgry_cd": ctgry, "ctgry_nm": "수산물", "item_cd": code or item,
+            "item_nm": item, "vrty_cd": "00", "vrty_nm": vrty, "grd_cd": grd, "grd_nm": "상품", "unit": unit, "unit_sz": size,
+            "exmn_dd_prc": str(price), "dd1_bfr_prc": str(price), "ww1_bfr_prc": "" if ww1 is None else str(ww1), "mm1_bfr_prc": str(price), "yy1_bfr_prc": "0"}
+
+
+def ekape_xml(rows: list[dict], code: str = "00", msg: str = "NORMAL SERVICE") -> httpx.Response:
+    items = "".join("<item>" + "".join(f"<{k}>{v}</{k}>" for k, v in r.items()) + "</item>" for r in rows)
+    return httpx.Response(200, text=f"<response><header><resultCode>{code}</resultCode><resultMsg>{msg}</resultMsg></header><body><items>{items}</items></body></response>")
+
+
 def ok(items: list[dict], page: int, rows: int, total: int) -> httpx.Response:
     return httpx.Response(
         200,
@@ -116,6 +136,10 @@ class FakeKat:
                 {"gds_lclsf_cd": "06", "gds_lclsf_nm": "채소류", "gds_mclsf_cd": "01", "gds_mclsf_nm": "배추", "gds_sclsf_cd": "00", "gds_sclsf_nm": "배추"}
             ],
         }
+        self.meat: dict[tuple[str, str], list[dict]] = {}  # (cattle|pig, 날짜) → 낙찰된 순서
+        self.meat_cap: int | None = None  # 한 번에 주는 행 상한 흉내
+        self.meat_error: httpx.Response | None = None
+        self.recent: list[dict] = []  # 도·소매 조사가격
         self.calls: list[tuple[str, dict]] = []
         self.queue: list = []  # 먼저 돌려줄 응답(또는 예외)
         self.max_rows: int | None = None  # API 페이지 상한 흉내
@@ -135,6 +159,14 @@ class FakeKat:
             return gateway_error(20, "SERVICE_KEY_IS_NULL")
         if q["serviceKey"] != KEY:
             return gateway_error(30, "SERVICE_KEY_IS_NOT_REGISTERED_ERROR")
+        if "/service/user/grade/liveauct/" in request.url.path:
+            if self.meat_error is not None:
+                return self.meat_error
+            d = q["auctDate"]
+            rows_ = self.meat.get((request.url.path.rsplit("/", 1)[-1], f"{d[:4]}-{d[4:6]}-{d[6:]}"), [])[::-1]  # 새 낙찰이 1번
+            a, b = int(q["startNo"]), int(q["endNo"])
+            cut = rows_[a - 1:b][:self.meat_cap]
+            return ekape_xml([{**r, "auctRank": str(a + i)} for i, r in enumerate(cut)])
         page = int(q.get("pageNo", 1))
         rows = int(q.get("numOfRows", 10))
         if (self.slow_rows and rows >= self.slow_rows) or (self.slow_if and self.slow_if(request.url.path, q)):
@@ -152,6 +184,8 @@ class FakeKat:
                 data = [d for d in data if d["whsl_mrkt_cd"] == mk]
         elif path.endswith("/katSale/trades"):
             data = self.settle.get((q.get("cond[trd_clcln_ymd::EQ]", ""), q.get("cond[whsl_mrkt_cd::EQ]", "")), [])
+        elif path.endswith("/recent/price"):
+            data = self.recent
         elif "/katCode/" in path:
             data = self.codes.get(path.rsplit("/", 1)[-1], [])
         else:

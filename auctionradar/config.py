@@ -48,6 +48,16 @@ class Settings:
     poll_tomorrow_from_h: int = 18
     # 실시간 호출을 오늘 예산의 이만큼 넘게 썼으면 전체 재동기화를 건너뛰고 증분만 한다
     resync_budget_share: float = 0.7
+    # 소·돼지 경매: 새 낙찰부터 번호로 받는다. 경매 시간(가장 이른 7시~늦은 16시대)에만 부른다
+    meat_every_s: int = 180
+    meat_from_h: int = 7
+    meat_until_h: int = 18
+    meat_poll_size: int = 200
+    meat_page_size: int = 1000
+    meat_resync_every_s: int = 2 * 3600
+    meat_backfill_days: int = 45
+    meat_daily_budget: int = 900  # 소·돼지를 합친 하루 호출. 개발계정 한도(1,000회로 알려짐) 앞에서 멈춘다
+    survey_every_s: int = 3 * 3600  # 도·소매 조사가격(하루 한 번 바뀐다)
     # 정산: 최근 며칠은 매번 다시 받고(늦게 들어오는 행), 그 앞은 빈 날짜·시장만 한 번에 이만큼씩 채운다
     settle_refresh_days: int = 2
     settle_recheck_days: int = 14  # 그 앞 이만큼은 덜 찬 날짜·시장을 다시 받는다(정산은 며칠에 걸쳐 채워진다)

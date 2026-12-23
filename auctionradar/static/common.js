@@ -255,7 +255,7 @@
   // ---- 최근 거래일 추이: 하루 평균(선·점) + 오늘(빈 점, 잠정) + 평소 계산 구간(옅은 띠)·평소(점선) ----
   // 시세 화면과 첫 화면이 함께 쓴다
   const per = (b) => `원/${b}`;
-  const SRC = { settle: "정산정보", rt: "낙찰 원본 집계", live: "오늘 낙찰(잠정)" };
+  const SRC = { settle: "정산정보", rt: "낙찰 원본 집계", live: "오늘 낙찰(잠정)", meat: "낙찰 집계", survey: "조사가격" };
   function usualLine(f, m, y, v, label) {
     f.s.append(svg("line", { x1: m.l, x2: m.l + f.iw, y1: y(v), y2: y(v), class: "usual" }));
     const t = svg("text", { x: m.l + f.iw + 6, y: y(v) + 4, class: "usual-label" });
@@ -269,13 +269,14 @@
 
   // 하루 평균 추이의 범례
   function trendLegend(item) {
+    if (item.kind === "survey") return [["line-pt", "조사가격"]];
     const out = [["line-pt", "하루 평균"], ["live", "오늘(잠정)"], ["zone", "평소 계산 구간"], ["usual", "평소"]];
     if (item.series.some((p) => p.cov)) out.splice(1, 0, ["part", "덜 모인 날"]);
     return out;
   }
 
   function trendChart(box, item) {
-    const m = { l: 52, r: 58, t: 10, b: 22 };
+    const m = { l: 52, r: 68, t: 10, b: 22 };
     const f = frame(box, `${item.label} 최근 거래일 하루 평균`, m);
     const sr = item.series;
     if (!sr.length) { noneText(f, m, "아직 모은 날이 없습니다"); box.append(f.s); return; }

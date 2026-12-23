@@ -38,9 +38,17 @@
   <section class="view cockpit" data-view="한눈에 보기">
     <div class="kpis" id="glance" data-pane="한눈에" aria-label="요약"></div>
     <article class="card" data-pane="한눈에" id="card-board">
-      <header><h2>1. 오늘의 시황판 <small class="h-sub">비싸진 순서 · 누르면 세부</small></h2></header>
+      <header class="with-seg"><h2>1. 오늘의 시황판 <small class="h-sub">누르면 세부</small></h2>
+        <div class="seg" id="kinds" role="group" aria-label="시황판 묶음">
+          <button type="button" data-kind="pick" aria-pressed="true">채소</button>
+          <button type="button" data-kind="food-meat" aria-pressed="false">고기</button>
+          <button type="button" data-kind="food-fish" aria-pressed="false">수산물</button>
+        </div>
+      </header>
       <div class="body scroll">
         <div class="board" id="pick" role="group" aria-label="세부를 볼 품목"></div>
+        <section id="food-meat" hidden><div class="board" id="pick-meat"></div><p class="note" id="meat-sub"></p></section>
+        <section id="food-fish" hidden><div class="board" id="pick-fish"></div><p class="note" id="fish-sub"></p></section>
       </div>
     </article>
     <article class="card" data-pane="문제" id="card-issues">
@@ -108,7 +116,8 @@
 
 <footer class="foot">
   <details><summary>자료 출처와 계산 방법</summary><div class="foot-text">
-  자료: 공공데이터포털 · 한국농수산식품유통공사 전국 공영도매시장 실시간 경매정보·정산정보 (이용허락 제한 없음).
+  자료: 공공데이터포털 · 한국농수산식품유통공사 전국 공영도매시장 실시간 경매정보·정산정보, 최근일자 도·소매 가격정보 (이용허락 제한 없음).
+  고기 경매: <a href="https://www.data.go.kr/data/15058822/openapi.do" rel="noopener">축산물품질평가원 축산물등급판정정보</a> (공공누리 제1유형, 출처표시).
   식당 체인의 매장·메뉴·판매·재고·발주는 지어낸 것이고, 가격은 경매 자료에서 계산합니다.
   제안은 오늘 값에서 규칙으로 만듭니다. <span id="board-note"></span>
   <span id="foot-method"></span>

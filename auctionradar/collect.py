@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from statistics import median
 
 from . import db, prices
+from .ekape import EkapeClient
+from .food import FoodCollector
 from .api import CODE_KINDS, ApiError, KatClient, realtime_params, settle_params
 from .config import Settings
 from .timeutil import kst_day, shift_day
@@ -85,12 +87,23 @@ def make_client(
     )
 
 
+def make_ekape(key: str, conn: sqlite3.Connection, s: Settings, *, transport=None, now=time.time) -> EkapeClient:
+    def allow(api: str) -> None:
+        used = conn.execute("SELECT COUNT(*) FROM calls WHERE kst_day = ? AND api LIKE 'meat.%'", (kst_day(now()),)).fetchone()[0]
+        if used >= s.meat_daily_budget:
+            raise ApiError("budget", api, f"오늘 {used}회 호출해 예산 {s.meat_daily_budget}회를 다 썼습니다")
+
+    return EkapeClient(key, user_agent=s.user_agent, transport=transport, on_call=call_recorder(conn, now), allow=allow)
+
+
 class Collector:
-    def __init__(self, conn: sqlite3.Connection, client: KatClient, settings: Settings, now: Callable[[], float] = time.time):
+    def __init__(self, conn: sqlite3.Connection, client: KatClient, settings: Settings, now: Callable[[], float] = time.time,
+                 ekape: EkapeClient | None = None):
         self.conn = conn
         self.client = client
         self.s = settings
         self._now = now
+        self.food = FoodCollector(conn, ekape, client, settings, now)
 
     # ---- 코드표 -------------------------------------------------------------
     def refresh_codes(self, kinds: tuple[str, ...] = CODE_KINDS) -> dict[str, int]:
@@ -291,5 +304,6 @@ class Collector:
         before = self.conn.total_changes
         self.conn.execute("DELETE FROM calls WHERE at < ?", (now - self.s.call_log_retain_days * 86400,))
         out["calls"] = self.conn.total_changes - before
+        out["food"] = self.food.purge(today)
         self.conn.commit()
         return out

@@ -19,7 +19,7 @@ from .config import Settings
 from .runner import load_status
 from .timeutil import kst_day, shift_day
 
-API_LABEL = {"realtime": "실시간 경매", "settle": "정산정보", "codes": "코드표"}
+API_LABEL = {"realtime": "실시간 경매", "settle": "정산정보", "codes": "코드표", "meat": "소·돼지 경매", "survey": "조사가격"}
 STALE_HEARTBEAT_S = 300  # 수집기 신호가 이보다 오래되면 멈춘 것으로 본다
 STALE_REALTIME_S = 15 * 60  # 실시간 수집이 이보다 오래 성공하지 못하면 주의
 SETTLE_DAYS = 14
@@ -29,7 +29,9 @@ _MKT = "cond[whsl_mrkt_cd::EQ]"
 
 
 def _group(api: str) -> str:
-    return api if api in ("realtime", "settle") else "codes"
+    if api.startswith("meat."):
+        return "meat"
+    return "survey" if api == "recent" else api if api in ("realtime", "settle") else "codes"
 
 
 def _kst_hour(epoch: int) -> int:
@@ -69,7 +71,7 @@ def health(runner: dict | None, now: int) -> dict:
     return {"level": "ok", "text": "정상 수집 중"}
 
 
-def _apis(conn: sqlite3.Connection, today: str, budget: int) -> list[dict]:
+def _apis(conn: sqlite3.Connection, today: str, budget: int, meat_budget: int) -> list[dict]:
     rows = conn.execute(
         "SELECT api, ok, ms, at, err_kind, err_code FROM calls WHERE kst_day = ? ORDER BY at", (today,)
     ).fetchall()
@@ -88,14 +90,14 @@ def _apis(conn: sqlite3.Connection, today: str, budget: int) -> list[dict]:
             a["last_fail_at"] = r["at"]
             a["last_err"] = _err_text(r["err_kind"], r["err_code"])
     out = []
-    for g in ("realtime", "settle", "codes"):
+    for g in ("realtime", "meat", "settle", "survey", "codes"):
         a = acc.get(g) or {"api": g, "label": API_LABEL[g], "calls": 0, "ok": 0, "fail": 0, "ms_ok": [],
                            "last_ok_at": None, "last_fail_at": None, "last_err": None}
         ms = a.pop("ms_ok")
         a["p50_ms"] = int(median(ms)) if ms else None
         a["max_ms"] = max(ms) if ms else None
         # 예산은 API(상세기능)마다 따로다. 코드표는 종류마다 따로라 합계에는 예산을 달지 않는다
-        a["budget"] = budget if g != "codes" else None
+        a["budget"] = {"codes": None, "meat": meat_budget}.get(g, budget)
         out.append(a)
     return out
 
@@ -173,7 +175,10 @@ def _param_text(api: str, raw: str) -> str:
         bits.append(str(p[_DAY]))
     if p.get(_MKT):
         bits.append(f"시장 {p[_MKT]}")
-    if api not in ("realtime", "settle"):
+    if api.startswith("meat."):
+        d = str(p.get("auctDate") or "")
+        return f"{d[:4]}-{d[4:6]}-{d[6:]} · {'소' if api.endswith('cattle') else '돼지'} · {p.get('startNo')}~{p.get('endNo')}번"
+    if _group(api) == "codes":
         bits.append(api)
     if p.get("pageNo") is not None:
         bits.append(f"{p.get('pageNo')}쪽×{p.get('numOfRows')}")
@@ -227,7 +232,7 @@ def snapshot(conn: sqlite3.Connection, now: int, s: Settings, db_path: str | Non
         "today": today,
         "health": health(runner, now),
         "runner": runner,
-        "apis": _apis(conn, today, s.daily_call_budget),
+        "apis": _apis(conn, today, s.daily_call_budget, s.meat_daily_budget),
         "hourly_calls": _hourly_calls(conn, today),
         "trades": _trades_24h(conn, now),
         "today_trades": conn.execute("SELECT COUNT(*) FROM trades WHERE trd_date = ?", (today,)).fetchone()[0],

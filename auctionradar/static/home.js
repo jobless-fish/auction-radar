@@ -58,6 +58,27 @@
       : "아직 오늘 낙찰이 없습니다";
   }
 
+  // 고기(실시간 경매)와 수산물(하루 한 번 조사). 누르면 시세 화면의 그 품목으로 간다
+  function renderFood(d) {
+    const f = d.food;
+    const tile = (x, price, title) => {
+      const a = el("a", x.level.startsWith("spike") ? `tile ${x.level.replace("_", "-")}` : "tile");
+      a.href = `prices.html#${encodeURIComponent(x.key)}`;
+      a.title = title;
+      a.append(el("strong", "", x.label), el("span", "t-price", price), changeEl(x.change, d.move));
+      return a;
+    };
+    const m = f.meat_day;
+    $("meat-sub").textContent = f.meat.length
+      ? `실시간 경매(${m.today ? `오늘 ${hm(m.last_at)}까지` : `${md(m.date)} 하루`}). 값은 지육 원/kg(부위 아님)이고, 평소와 견줍니다. 누르면 하루 흐름과 시장별 값이 보입니다.`
+      : "소·돼지 경매가 시작되면 채워집니다.";
+    $("fish-sub").textContent = f.fish.length
+      ? `실시간이 아니라 하루 한 번 조사한 값입니다(${md(f.fish_day)}). 1주 전보다 많이 움직인 ${f.fish.length}가지이고, 누르면 전체 시세로 갑니다.`
+      : "조사가격을 받으면 채워집니다.";
+    $("pick-meat").replaceChildren(...f.meat.map((x) => tile(x, won(x.today.price), `${x.label} · ${n(x.today.n)}마리 낙찰`)));
+    $("pick-fish").replaceChildren(...f.fish.map((x) => tile(x, `${won(x.today.price)}${per(x.basis)}`, x.label)));
+  }
+
   function renderSteps(d, it) {
     if (!it) {
       STEPS.slice(0, 4).forEach((id) => fill(id, null));
@@ -204,6 +225,14 @@
     $("d-title").closest(".card").querySelector(".scroll").scrollTop = 0;
     showPane($("detail"));
   }
+  for (const b of $("kinds").children) {
+    b.addEventListener("click", () => {
+      for (const x of $("kinds").children) {
+        x.setAttribute("aria-pressed", x === b ? "true" : "false");
+        $(x.dataset.kind).hidden = x !== b;
+      }
+    });
+  }
   function itemOf(d, id) { return d.items.find((x) => `price:${x.label}` === id) || null; }
   function render(d, now) {
     data = d;
@@ -212,6 +241,7 @@
     renderStatus(d, now);
     $("glance").replaceChildren(...d.glance.map((g) => kpi(g.label, g.value, "", g.sub, g.level)));
     renderPick(d, it);
+    renderFood(d);
     renderExplain(d);
     renderIssues(d, id);
     renderDetail(d, id, it);

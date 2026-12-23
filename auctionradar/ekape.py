@@ -13,11 +13,12 @@ from __future__ import annotations
 
 import time
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
 from urllib.parse import unquote
 
 import httpx
 
-from .api import ApiError, _error_for, redact
+from .api import ApiError, CallHook, _error_for, redact
 
 EKAPE_URL = "http://data.ekape.or.kr/openapi-data/service/user/grade"
 
@@ -54,26 +55,35 @@ def parse_xml(status: int, text: str) -> list[dict]:
 
 
 class EkapeClient:
-    def __init__(self, key: str, *, base_url: str = EKAPE_URL, timeout_s: float = 30.0, user_agent: str = "auction-radar/0.1", transport: httpx.BaseTransport | None = None):
+    def __init__(self, key: str, *, base_url: str = EKAPE_URL, timeout_s: float = 30.0, user_agent: str = "auction-radar/0.1", transport: httpx.BaseTransport | None = None,
+                 on_call: CallHook | None = None, allow: Callable[[str], None] | None = None):
         key = (key or "").strip()
         if not key:
             raise ValueError("인증키가 비어 있습니다")
         self._key = unquote(key) if "%" in key else key
         self._http = httpx.Client(base_url=base_url, timeout=timeout_s, headers={"User-Agent": user_agent}, transport=transport)
-        self.last_ms = 0
+        self._on_call = on_call
+        self._allow = allow
 
     def close(self) -> None:
         self._http.close()
 
     def fetch(self, api: str, **params: str) -> list[dict]:
+        if self._allow is not None:
+            self._allow(api)  # 예산을 넘었으면 ApiError("budget")
         t0 = time.monotonic()
+        err: ApiError | None = None
+        rows: list[dict] = []
         try:
             r = self._http.get(EKAPE_PATHS[api], params={"serviceKey": self._key, **params})
-            return parse_xml(r.status_code, r.text)
+            rows = parse_xml(r.status_code, r.text)
         except httpx.HTTPError as e:
-            raise ApiError("network", type(e).__name__, redact(e, self._key)) from None
+            err = ApiError("network", type(e).__name__, redact(e, self._key))
         except ApiError as e:
-            e.message = redact(e.message, self._key)
-            raise
-        finally:
-            self.last_ms = int((time.monotonic() - t0) * 1000)
+            err = e
+            err.message = redact(err.message, self._key)
+        if self._on_call is not None:
+            self._on_call(f"meat.{api}", params, err, len(rows), len(rows), int((time.monotonic() - t0) * 1000))
+        if err is not None:
+            raise err from None
+        return rows

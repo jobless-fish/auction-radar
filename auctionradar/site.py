@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import Settings
-from . import explain, forecast, home, orders, prices
+from . import explain, food, forecast, home, orders, prices
 from .ops import snapshot
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -82,6 +82,7 @@ def export_site(conn: sqlite3.Connection, out: Path, now: int, s: Settings, *, c
     data["cadence_s"] = cadence_s
     pr = prices.snapshot(conn, now)
     pr["cadence_s"] = cadence_s
+    pr["food"] = food.snapshot(conn, now)
     pr["health"] = data["health"]  # 시세 화면 머리에도 수집 상태를 보인다
     fc = forecast.snapshot(conn, now)
     fc["cadence_s"] = cadence_s
@@ -95,6 +96,9 @@ def export_site(conn: sqlite3.Connection, out: Path, now: int, s: Settings, *, c
     pr["impact"] = home.impact(pr, od)
     hm = home.snapshot(pr, od, ex, fc, data["health"])
     hm["cadence_s"] = cadence_s
+    hm["food"] = food.headline(pr["food"])
+    if hm["items"] and (meat := food.brief(pr["food"])):
+        hm["glance"][0]["sub"] = f"{len(hm['items'])}품목 · {meat}"
     hm["health"] = data["health"]
     sizes = {}
     for name, d in (("ops.json", data), ("prices.json", pr), ("forecast.json", fc), ("orders.json", od),

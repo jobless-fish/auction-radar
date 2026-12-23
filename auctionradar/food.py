@@ -1,0 +1,396 @@
+"""고기·수산물 시세.
+
+고기 = 축산물품질평가원 실시간 소·돼지 경매. 낙찰 한 마리씩, 경매시각(시:분)과 원/kg 값이 온다.
+- 값은 부위가 아니라 지육(도축해 머리·내장 등을 뺀 몸통) 1kg 값이다. 하루 값은 무게로 가중한 평균이다.
+- API는 새 낙찰부터 번호(auctRank)를 매겨 준다. startNo·endNo는 그 번호 범위다. 그래서 1번부터 받다가
+  이미 가진 낙찰이 나오면 멈춘다(증분). 늦게 끼어든 낙찰은 meat_resync_every_s마다 끝까지 다시 받아 채운다.
+- 지난날은 작업마다 하루씩 거슬러 채운다. 끝난 날을 끝까지 받으면 닫고(closed) 다시 부르지 않는다.
+- 값이 0인 행은 유찰로 보고 시세에서 뺀다. 돼지 평균은 탕박만, 등외를 빼고 낸다(다봄 화면과 같은 기준).
+
+수산물 = 한국농수산식품유통공사 도·소매 조사가격. 하루 한 번 조사한 평균이라 경매도 실시간도 아니다.
+- 낙찰이 아니므로 '평소' 대신 자료에 함께 오는 1주 전 값과 견준다.
+- 무게 단위는 원/kg으로 바꾸고, 마리·속·장 등은 조사 단위 그대로 둔다. 조사가격에 든 축산물(소매 등)은 고기 묶음 아래에 따로 둔다.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from collections import defaultdict
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+from statistics import median
+
+from . import prices
+from .api import KatClient
+from .config import Settings
+from .db import num
+from .ekape import EkapeClient
+from .prices import _quantile, _r, _sigma, _wavg, basis_of, classify
+from .timeutil import KST, kst_day, shift_day
+
+KINDS = ("cattle", "pig")
+MAX_PAGES = 60  # 하루치를 받다 끝없이 돌지 않게
+READ_DAYS = 60  # 화면이 읽는 지난 날(달력 일)
+DAY_DONE_HOUR = 17  # 이 시각이 지나야 그날 경매가 다 모였다고 본다(가장 늦은 제주 돼지가 16시에 끝난다)
+SURVEY_CTGRY = {"600": "fish", "500": "meat"}  # 부류: 수산물, 축산물
+SURVEY_SERIES = 28
+WHOLESALE = "02"  # 구분 코드: 중도매
+
+# (키, 이름, 축종, 고르는 조건). 같은 낙찰이 '한우 전체'와 '한우 1++'에 함께 들어간다
+ITEMS: tuple[tuple[str, str, str, Callable[[str, str, str], bool]], ...] = (
+    ("meat:hanwoo", "한우 전체", "cattle", lambda b, g, s: b == "한우"),
+    ("meat:hanwoo-1pp", "한우 1++등급", "cattle", lambda b, g, s: b == "한우" and g == "1++"),
+    ("meat:hanwoo-1p", "한우 1+등급", "cattle", lambda b, g, s: b == "한우" and g == "1+"),
+    ("meat:hanwoo-1", "한우 1등급", "cattle", lambda b, g, s: b == "한우" and g == "1"),
+    ("meat:hanwoo-2", "한우 2등급", "cattle", lambda b, g, s: b == "한우" and g == "2"),
+    ("meat:hanwoo-3", "한우 3등급", "cattle", lambda b, g, s: b == "한우" and g == "3"),
+    ("meat:yukwoo", "육우 전체", "cattle", lambda b, g, s: b == "육우"),
+    ("meat:pig", "돼지 전체", "pig", lambda b, g, s: s != "N" and g in ("1+", "1", "2")),
+    ("meat:pig-1p", "돼지 1+등급", "pig", lambda b, g, s: s != "N" and g == "1+"),
+    ("meat:pig-1", "돼지 1등급", "pig", lambda b, g, s: s != "N" and g == "1"),
+    ("meat:pig-2", "돼지 2등급", "pig", lambda b, g, s: s != "N" and g == "2"),
+)
+
+
+def grade_of(raw: object) -> str:
+    """'1++A' → '1++' (뒤의 A·B·C는 고기 양 등급). 모르는 말은 그대로."""
+    g = str(raw or "").strip()
+    return g[:-1] if len(g) > 1 and g[-1] in "ABC" and g[0].isdigit() else g
+
+
+def _at(day: str, hhmm: object) -> int | None:
+    s = str(hhmm or "").replace(":", "").strip()
+    if not s.isdigit() or len(s) > 4:
+        return None
+    h, m = divmod(int(s), 100)
+    if h > 23 or m > 59 or not int(s):
+        return None
+    return int(datetime.fromisoformat(day).replace(hour=h, minute=m, tzinfo=KST).timestamp())
+
+
+def _date(raw: object) -> str | None:
+    s = "".join(c for c in str(raw or "") if c.isdigit())
+    try:
+        return datetime.strptime(s, "%Y%m%d").date().isoformat()
+    except ValueError:
+        return None
+
+
+def meat_row(kind: str, r: dict) -> dict | None:
+    """API 한 행 → 저장할 행. 날짜나 무게를 모르면 None."""
+    day = _date(r.get("auctDate"))
+    weight = num(r.get("weight"))
+    if not day or not weight or weight <= 0:
+        return None
+    no = str(r.get("abattNo") or "").strip()
+    price = num(r.get("auctAmt")) or 0.0
+    at = _at(day, r.get("auctTime"))
+    tail = no or f"{at}|{weight:g}|{price:g}|{r.get('gradeNm')}"  # 도축번호가 없으면 값들로 가른다
+    return {
+        "id": "|".join((kind, day, str(r.get("abattCode") or ""), str(r.get("abattDate") or ""), tail)),
+        "kind": kind, "trd_date": day, "at": at, "market": str(r.get("abattNm") or "").strip(),
+        "breed": str(r.get("judgeBreedNm") or "").strip(), "grade": str(r.get("gradeNm") or "").strip(),
+        "sex": str(r.get("judgeSexNm") or "").strip(), "skin": str(r.get("skinYn") or "").strip(),
+        "weight": weight, "price": price,
+    }
+
+
+@dataclass
+class MeatPass:
+    pages: int = 0
+    rows: int = 0
+    new: int = 0
+    full: bool = False  # 끝까지 받았는지
+
+
+class FoodCollector:
+    def __init__(self, conn: sqlite3.Connection, ekape: EkapeClient | None, kat: KatClient, s: Settings, now: Callable[[], float]):
+        self.conn, self.ek, self.kat, self.s, self._now = conn, ekape, kat, s, now
+
+    # ---- 소·돼지 ------------------------------------------------------------
+    def _store(self, rows: list[dict], now: int) -> int:
+        """새로 넣은 행 수. 이미 있는 낙찰은 값이 고쳐졌을 때만 바꾼다."""
+        before = self.conn.execute("SELECT COUNT(*) FROM meat_trades").fetchone()[0]
+        self.conn.executemany(
+            "INSERT INTO meat_trades (id, kind, trd_date, at, market, breed, grade, sex, skin, weight, price, first_seen_at) "
+            f"VALUES (:id, :kind, :trd_date, :at, :market, :breed, :grade, :sex, :skin, :weight, :price, {int(now)}) "
+            "ON CONFLICT (id) DO UPDATE SET at = excluded.at, grade = excluded.grade, weight = excluded.weight, price = excluded.price "
+            "WHERE price != excluded.price OR at IS NOT excluded.at OR grade != excluded.grade OR weight != excluded.weight", rows)
+        return self.conn.execute("SELECT COUNT(*) FROM meat_trades").fetchone()[0] - before
+
+    def _pull(self, kind: str, day: str, *, full: bool) -> MeatPass:
+        """새 낙찰부터 받는다. full이 아니면 이미 가진 낙찰이 나오는 쪽에서 멈춘다."""
+        out = MeatPass()
+        now = int(self._now())
+        size = self.s.meat_page_size if full else self.s.meat_poll_size
+        start = 1
+        seen: set[str] = set()
+        while out.pages < MAX_PAGES:
+            got = self.ek.fetch(kind, auctDate=day.replace("-", ""), startNo=str(start), endNo=str(start + size - 1))  # type: ignore[union-attr]
+            out.pages += 1
+            rows = {r["id"]: r for r in (meat_row(kind, g) for g in got) if r and r["trd_date"] == day}
+            fresh = [r for i, r in rows.items() if i not in seen]
+            seen.update(rows)
+            if not got or not fresh:  # 끝에 닿았거나, 번호 범위를 무시하고 같은 쪽을 또 준다
+                out.full = True
+                break
+            new = self._store(fresh, now)
+            out.rows += len(fresh)
+            out.new += new
+            if not full and new < len(fresh):
+                break
+            start += len(got)
+        self._rollup(kind, day)
+        full_at = now if out.full else None
+        self.conn.execute(
+            "INSERT INTO meat_state (trd_date, kind, rows, last_poll_at, last_full_at, closed) VALUES (?, ?, ?, ?, ?, 0) "
+            "ON CONFLICT (trd_date, kind) DO UPDATE SET rows = excluded.rows, last_poll_at = excluded.last_poll_at, "
+            "last_full_at = COALESCE(excluded.last_full_at, last_full_at)",
+            (day, kind, self._count(kind, day), now, full_at))
+        self.conn.commit()
+        return out
+
+    def _count(self, kind: str, day: str) -> int:
+        return self.conn.execute("SELECT COUNT(*) FROM meat_trades WHERE trd_date = ? AND kind = ?", (day, kind)).fetchone()[0]
+
+    def _rollup(self, kind: str, day: str) -> None:
+        acc: dict[str, list[float]] = defaultdict(lambda: [0.0, 0.0, 0])
+        for r in self.conn.execute("SELECT * FROM meat_trades WHERE trd_date = ? AND kind = ? AND price > 0", (day, kind)):
+            for key in keys_of(r):
+                a = acc[key]
+                a[0] += r["price"] * r["weight"]
+                a[1] += r["weight"]
+                a[2] += 1
+        self.conn.execute("DELETE FROM meat_daily WHERE trd_date = ? AND kind = ?", (day, kind))
+        self.conn.executemany("INSERT INTO meat_daily (trd_date, kind, item, amount, base, n) VALUES (?, ?, ?, ?, ?, ?)",
+                              [(day, kind, k, v[0], v[1], int(v[2])) for k, v in acc.items()])
+
+    def poll_meat(self) -> str:
+        now = self._now()
+        today = kst_day(now)
+        hour = datetime.fromtimestamp(now, KST).hour
+        parts = []
+        if self.s.meat_from_h <= hour < self.s.meat_until_h:
+            for kind in KINDS:
+                st = self.conn.execute("SELECT last_full_at FROM meat_state WHERE trd_date = ? AND kind = ?", (today, kind)).fetchone()
+                full = st is None or not st[0] or now - st[0] >= self.s.meat_resync_every_s
+                r = self._pull(kind, today, full=full)
+                parts.append(f"{'소' if kind == 'cattle' else '돼지'} 새 낙찰 {r.new:,}/오늘 {self._count(kind, today):,}{' (전체 맞춤)' if full else ''}")
+        else:
+            parts.append("경매 시간 밖")
+        back = self._backfill(today)
+        if back:
+            parts.append(back)
+        return " · ".join(parts)
+
+    def _backfill(self, today: str) -> str:
+        """어제부터 거슬러, 아직 닫지 않은 하루를 끝까지 받는다. 오늘 남은 실시간 수집이 쓸 호출은 남겨 둔다."""
+        now = datetime.fromtimestamp(self._now(), KST)
+        left_h = max(0.0, self.s.meat_until_h - max(now.hour + now.minute / 60, self.s.meat_from_h))
+        reserve = left_h * 3600 / self.s.meat_every_s * len(KINDS) * 1.2 + 2 * MAX_PAGES
+        used = self.conn.execute("SELECT COUNT(*) FROM calls WHERE kst_day = ? AND api LIKE 'meat.%'", (today,)).fetchone()[0]
+        if used + reserve > self.s.meat_daily_budget:
+            return ""
+        closed = {(r[0], r[1]) for r in self.conn.execute("SELECT trd_date, kind FROM meat_state WHERE closed = 1")}
+        for back in range(1, self.s.meat_backfill_days + 1):
+            day = shift_day(today, -back)
+            todo = [k for k in KINDS if (day, k) not in closed]
+            if not todo:
+                continue
+            n = 0
+            for kind in todo:
+                n += self._pull(kind, day, full=True).rows
+                self.conn.execute("UPDATE meat_state SET closed = 1 WHERE trd_date = ? AND kind = ?", (day, kind))
+                self.conn.commit()
+            return f"지난날 {day[5:]} {n:,}건 채움"
+        return ""
+
+    # ---- 조사가격 -------------------------------------------------------------
+    def poll_survey(self) -> str:
+        items = [i for page in self.kat.iter_pages("recent", num_rows=1000) for i in page.items]
+        now = int(self._now())
+        rows = []
+        for i in items:
+            ctgry, day, price = str(i.get("ctgry_cd") or ""), _date(i.get("exmn_ymd")), num(i.get("exmn_dd_prc"))
+            if ctgry not in SURVEY_CTGRY or not day or not price:
+                continue
+            t = lambda k: str(i.get(k) or "").strip()  # noqa: E731,B023
+            rows.append((day, ctgry, t("se_cd"), t("se_nm"), t("item_cd"), t("item_nm"), t("vrty_cd"), t("vrty_nm"), t("grd_cd"), t("grd_nm"),
+                         t("unit"), num(i.get("unit_sz")), price, *(num(i.get(f"{k}_bfr_prc")) for k in ("dd1", "ww1", "mm1", "yy1")), now))
+        self.conn.executemany(f"INSERT OR REPLACE INTO survey_prices VALUES ({', '.join('?' * 18)})", rows)
+        self.conn.commit()
+        if not rows:
+            return f"받은 {len(items):,}행에 수산물·축산물 없음"
+        fish = sum(1 for r in rows if SURVEY_CTGRY[r[1]] == "fish")
+        return f"조사일 {max(r[0] for r in rows)[5:]} · 수산물 {fish} · 축산물 {len(rows) - fish}"
+
+    def purge(self, today: str) -> int:
+        before = self.conn.total_changes
+        self.conn.execute("DELETE FROM meat_trades WHERE trd_date < ?", (shift_day(today, -self.s.trade_retain_days),))
+        old = shift_day(today, -self.s.settle_retain_days)
+        for t, c in (("meat_daily", "trd_date"), ("meat_state", "trd_date"), ("survey_prices", "exmn_date")):
+            self.conn.execute(f"DELETE FROM {t} WHERE {c} < ?", (old,))
+        return self.conn.total_changes - before
+
+
+def keys_of(r: sqlite3.Row) -> list[str]:
+    g = grade_of(r["grade"])
+    return [key for key, _, kind, ok in ITEMS if kind == r["kind"] and ok(r["breed"], g, r["skin"])]
+
+
+# ---- 화면 데이터 --------------------------------------------------------------
+def _meat(conn: sqlite3.Connection, now: int) -> dict:
+    today = kst_day(now)
+    row = conn.execute("SELECT MAX(trd_date) FROM meat_trades WHERE price > 0 AND trd_date BETWEEN ? AND ?", (shift_day(today, -10), today)).fetchone()
+    cur = row[0]
+    anchor = cur or today
+    hist: dict[str, dict[str, tuple]] = defaultdict(dict)
+    for r in conn.execute("SELECT * FROM meat_daily WHERE trd_date >= ? AND trd_date < ? ORDER BY trd_date", (shift_day(anchor, -READ_DAYS), anchor)):
+        hist[r["item"]][r["trd_date"]] = (r["amount"], r["base"], r["n"])
+    live: dict[str, list[sqlite3.Row]] = defaultdict(list)
+    n_rows = {"cattle": 0, "pig": 0}
+    unsold = 0
+    ats: list[int] = []
+    for r in conn.execute("SELECT * FROM meat_trades WHERE trd_date = ?", (cur,)) if cur else ():
+        n_rows[r["kind"]] += 1
+        if not r["price"]:
+            unsold += 1
+            continue
+        if r["at"]:
+            ats.append(r["at"])
+        for key in keys_of(r):
+            live[key].append(r)
+    done = bool(cur) and (cur < today or datetime.fromtimestamp(now, KST).hour >= DAY_DONE_HOUR)
+
+    def build(key: str, label: str, kind: str) -> dict:
+        past = hist[key]
+        series = [{"d": d, "p": _r(_wavg(a, b)), "src": "meat", "n": n} for d, (a, b, n) in past.items() if n >= prices.MIN_TODAY_TRADES][-prices.SERIES_DAYS:]
+        base_days = series[-prices.USUAL_DAYS:]
+        usual = None
+        if len(base_days) >= prices.MIN_USUAL_DAYS:
+            usual = {"price": _r(median(x["p"] for x in base_days)), "days": len(base_days), "from": base_days[0]["d"], "to": base_days[-1]["d"]}
+        sigma = _sigma([x["p"] for x in series])
+        pts = live[key]
+        today_d, flow, markets, vol = None, [], [], None
+        if pts:
+            amt, base = sum(p["price"] * p["weight"] for p in pts), sum(p["weight"] for p in pts)
+            tat = [p["at"] for p in pts if p["at"]]
+            today_d = {"price": _r(_wavg(amt, base)), "n": len(pts), "base": round(base, 1),
+                       "first_at": min(tat) if tat else None, "last_at": max(tat) if tat else None}
+            buckets: dict[int, list] = defaultdict(list)
+            by_market: dict[str, list[float]] = defaultdict(lambda: [0.0, 0.0, 0])
+            for p in pts:
+                if p["at"]:
+                    buckets[p["at"] - p["at"] % prices.FLOW_BUCKET_S].append(p)
+                m = by_market[p["market"] or "(시장 이름 없음)"]
+                m[0] += p["price"] * p["weight"]
+                m[1] += p["weight"]
+                m[2] += 1
+            for t in sorted(buckets):
+                g = buckets[t]
+                u = sorted(p["price"] for p in g)
+                flow.append({"t": t, "p": _r(_wavg(sum(p["price"] * p["weight"] for p in g), sum(p["weight"] for p in g))), "n": len(g),
+                             "lo": _r(_quantile(u, 0.25)), "hi": _r(_quantile(u, 0.75))})
+            markets = [{"name": k, "p": _r(_wavg(a, b)), "n": n, "share": round(b / base, 4)}
+                       for k, (a, b, n) in sorted(by_market.items(), key=lambda kv: -kv[1][1])[:prices.TOP_MARKETS]]
+            series.append({"d": cur, "p": today_d["price"], "src": "live", "n": len(pts)})
+            same = [b for d, (_, b, _n) in past.items() if prices.day_kind(d) == prices.day_kind(cur)][-prices.USUAL_DAYS:]
+            vol = {"now": round(base, 1), "usual": None, "days": len(same), "change": None, "level": None, "done": done}
+            if len(same) >= prices.MIN_USUAL_DAYS:
+                vol["usual"] = round(median(same), 1)
+                if done:
+                    c = base / vol["usual"] - 1
+                    vol["change"] = round(c, 4)
+                    vol["level"] = "more" if c >= prices.VOL_MOVE else "less" if c <= -prices.VOL_MOVE else "flat"
+        change = round(today_d["price"] / usual["price"] - 1, 4) if today_d and usual and usual["price"] else None
+        return {"key": key, "label": label, "watch": False, "group": "소" if kind == "cattle" else "돼지", "basis": "kg", "kind": "auction",
+                "volume": vol, "today": today_d, "usual": usual, "change": change, "sigma": _r(sigma, 4),
+                "level": classify(len(pts), change, sigma, today_d is not None, usual is not None),
+                "series": series, "flow": flow, "markets": markets, "check": None}
+
+    state = None
+    if cur:
+        state = "진행 중" if cur == today and ats and now - max(ats) < 3600 else "마감"
+        if cur == today and not done and state == "마감":
+            state = "잠시 쉼"  # 시장마다 시간이 달라 한 시간쯤 비는 때가 있다
+    return {"day": {"date": cur, "state": state, "first_at": min(ats) if ats else None, "last_at": max(ats) if ats else None,
+                    "cattle": n_rows["cattle"], "pig": n_rows["pig"], "unsold": unsold, "today": cur == today},
+            "history_days": len({d for v in hist.values() for d in v}),
+            "items": [build(k, label, kind) for k, label, kind, _ in ITEMS]}
+
+
+def _unit(unit: str, size: float | None) -> tuple[str, float]:
+    """(보일 단위, 조사 값을 나눌 수). 무게는 kg으로, 나머지는 조사 단위 그대로(예: 10마리)."""
+    size = size or 1.0
+    b = basis_of(unit)
+    if b and b[0] == "kg":
+        return "kg", size * b[1]
+    return (unit or "개") if size == 1 else f"{size:g}{unit}", 1.0
+
+
+def _survey(conn: sqlite3.Connection, want: str) -> dict:
+    codes = [c for c, g in SURVEY_CTGRY.items() if g == want]
+    marks = ", ".join("?" * len(codes))
+    day = conn.execute(f"SELECT MAX(exmn_date) FROM survey_prices WHERE ctgry_cd IN ({marks})", codes).fetchone()[0]
+    if not day:
+        return {"day": None, "items": []}
+    groups: dict[tuple, dict[str, list[sqlite3.Row]]] = defaultdict(lambda: defaultdict(list))
+    for r in conn.execute(f"SELECT * FROM survey_prices WHERE ctgry_cd IN ({marks}) AND exmn_date >= ? ORDER BY exmn_date", (*codes, shift_day(day, -READ_DAYS))):
+        groups[(r["item_cd"], r["vrty_cd"], r["grd_cd"])][r["se_cd"]].append(r)
+    items = []
+    for key, by_se in groups.items():
+        fresh = {se: rows for se, rows in by_se.items() if rows[-1]["exmn_date"] >= shift_day(day, -7)}  # 일주일 넘게 조사가 없으면 뺀다
+        if not fresh:
+            continue
+        se = WHOLESALE if WHOLESALE in fresh else sorted(fresh)[0]  # 식당은 도매로 사므로 중도매 값을 앞세운다
+        rows = fresh[se]
+        r = rows[-1]
+        basis, div = _unit(r["unit"], r["unit_sz"])
+        at = lambda v: _r(v / div) if v else None  # noqa: E731,B023
+        change = round(r["price"] / r["ww1"] - 1, 4) if r["ww1"] else None
+        others = []
+        for o, orows in sorted(fresh.items()):
+            if o != se:
+                ob, od = _unit(orows[-1]["unit"], orows[-1]["unit_sz"])
+                others.append({"se": orows[-1]["se_nm"], "price": _r(orows[-1]["price"] / od), "basis": ob})
+        name = r["item_nm"] if r["vrty_nm"] in ("", r["item_nm"]) else f"{r['item_nm']} {r['vrty_nm']}"
+        items.append({
+            "key": f"{want}:" + ":".join(key), "label": name, "grade": r["grd_nm"], "se": r["se_nm"], "watch": False, "basis": basis, "kind": "survey",
+            "group": "수산물" if want == "fish" else "축산물", "date": r["exmn_date"], "today": {"price": at(r["price"]), "n": 1},
+            "ago": {k: at(r[k]) for k in ("dd1", "ww1", "mm1", "yy1")}, "change": change, "others": others,
+            "level": classify(prices.MIN_TODAY_TRADES, change, None, True, change is not None),
+            "series": [{"d": x["exmn_date"], "p": _r(x["price"] / _unit(x["unit"], x["unit_sz"])[1]), "src": "survey", "n": 1}
+                       for x in rows if _unit(x["unit"], x["unit_sz"])[0] == basis][-SURVEY_SERIES:],
+        })
+    seen: dict[str, int] = defaultdict(int)
+    for i in items:
+        seen[i["label"]] += 1
+    for i in items:
+        if seen[i["label"]] > 1 and i["grade"]:  # 이름이 겹치면 등급·크기까지 적는다
+            i["label"] = f"{i['label']} {i['grade']}"
+    items.sort(key=lambda i: (i["change"] is None, -(i["change"] or 0), i["label"]))
+    return {"day": day, "items": items}
+
+
+def snapshot(conn: sqlite3.Connection, now: int) -> dict:
+    meat, fish, retail = _meat(conn, now), _survey(conn, "fish"), _survey(conn, "meat")
+    up = lambda items, lv: [i["label"] for i in items if i["level"] in lv]  # noqa: E731
+    meat["survey"] = retail
+    fish["up"], fish["down"] = up(fish["items"], ("up", "spike_up")), up(fish["items"], ("down", "spike_down"))
+    return {"meat": meat, "fish": fish}
+
+
+def brief(food: dict) -> str:
+    """맨 위 요약에 붙일 한 줄: '한우 +3.1% · 돼지 -1.2%'. 견줄 값이 없으면 빈 글."""
+    names = {"meat:hanwoo": "한우", "meat:pig": "돼지"}
+    return " · ".join(f"{names[i['key']]} {i['change']:+.1%}" for i in food["meat"]["items"] if i["key"] in names and i["change"] is not None)
+
+
+def headline(food: dict) -> dict:
+    """첫 화면에 놓을 만큼만: 오늘 낙찰된 고기와, 1주 전보다 많이 움직인 수산물 여섯."""
+    keep = ("key", "label", "basis", "level", "change", "today", "volume")
+    meat = [{k: i[k] for k in keep} for i in food["meat"]["items"] if i["today"]]
+    fish = sorted((i for i in food["fish"]["items"] if i["change"] is not None), key=lambda i: -abs(i["change"]))[:6]
+    return {"meat": meat, "meat_day": food["meat"]["day"], "fish_day": food["fish"]["day"],
+            "fish": [{k: i[k] for k in ("key", "label", "basis", "level", "change", "today")} for i in sorted(fish, key=lambda i: -i["change"])]}

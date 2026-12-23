@@ -10,7 +10,7 @@ from pathlib import Path
 from .api import ApiError
 from .timeutil import kst_day, parse_kst
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
@@ -328,6 +328,45 @@ CREATE TABLE IF NOT EXISTS explanations (
     request_id  TEXT
 );
 CREATE INDEX IF NOT EXISTS explanations_day ON explanations (day, status);
+
+-- 소·돼지 실시간 경매: 낙찰 한 마리 (축산물품질평가원). price = 지육 원/kg, 0이면 유찰
+CREATE TABLE IF NOT EXISTS meat_trades (
+    id             TEXT PRIMARY KEY,   -- 축종|경매일|도매시장|도축일|도축번호
+    kind           TEXT NOT NULL,      -- cattle | pig
+    trd_date       TEXT NOT NULL,
+    at             INTEGER,
+    market         TEXT NOT NULL, breed TEXT NOT NULL, grade TEXT NOT NULL, sex TEXT NOT NULL,
+    skin           TEXT NOT NULL,      -- 돼지: Y 탕박, N 박피
+    weight         REAL NOT NULL,
+    price          REAL NOT NULL,
+    first_seen_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS meat_trades_day ON meat_trades (trd_date, kind);
+CREATE TABLE IF NOT EXISTS meat_daily (
+    trd_date  TEXT NOT NULL, kind TEXT NOT NULL, item TEXT NOT NULL,
+    amount    REAL NOT NULL, base REAL NOT NULL, n INTEGER NOT NULL,
+    PRIMARY KEY (trd_date, item)
+);
+CREATE TABLE IF NOT EXISTS meat_state (
+    trd_date      TEXT NOT NULL, kind TEXT NOT NULL, rows INTEGER NOT NULL,
+    last_poll_at  INTEGER NOT NULL, last_full_at INTEGER,
+    closed        INTEGER NOT NULL DEFAULT 0,  -- 끝난 날을 끝까지 받았으면 1
+    PRIMARY KEY (trd_date, kind)
+);
+
+-- 도·소매 조사가격(하루 한 번) 가운데 수산물·축산물. 값은 조사 단위(unit_sz × unit) 그대로
+CREATE TABLE IF NOT EXISTS survey_prices (
+    exmn_date  TEXT NOT NULL, ctgry_cd TEXT NOT NULL,
+    se_cd      TEXT NOT NULL, se_nm TEXT NOT NULL,
+    item_cd    TEXT NOT NULL, item_nm TEXT NOT NULL,
+    vrty_cd    TEXT NOT NULL, vrty_nm TEXT NOT NULL,
+    grd_cd     TEXT NOT NULL, grd_nm TEXT NOT NULL,
+    unit       TEXT NOT NULL, unit_sz REAL,
+    price      REAL NOT NULL,
+    dd1        REAL, ww1 REAL, mm1 REAL, yy1 REAL,  -- 1일·1주일·1개월·1년 전 값
+    fetched_at INTEGER NOT NULL,
+    PRIMARY KEY (exmn_date, se_cd, item_cd, vrty_cd, grd_cd)
+);
 
 -- 정산정보 수집 상태 (날짜 × 도매시장)
 CREATE TABLE IF NOT EXISTS settle_state (

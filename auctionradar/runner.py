@@ -1,11 +1,12 @@
 """상시 수집 루프 (auction-radar run).
 
-작업 일곱 가지를 각자 간격으로 돌린다.
-- 코드표(하루 한 번) → 실시간 경매(2분마다 증분, 한 시간마다 전체 재동기화) → 정산정보(3시간마다)
-  → 시세 집계(10분마다) → 예측·채점(한 시간마다) → 발주(가상 체인, 10분마다) → 정리(하루 한 번)
+작업 아홉 가지를 각자 간격으로 돌린다.
+- 코드표(하루 한 번) → 실시간 경매(2분마다 증분, 한 시간마다 전체 재동기화) → 소·돼지 경매(3분마다, 경매 시간에만)
+  → 정산정보(3시간마다) → 도·소매 조사가격(3시간마다) → 시세 집계(10분마다) → 예측·채점(한 시간마다) → 발주(가상 체인, 10분마다) → 정리(하루 한 번)
 
 실패하면 그 작업만 간격을 두 배씩 늘린다(최대 30분). 기관 서버가 멈춘 동안 같은 요청을 퍼붓지 않기 위해서다.
 - 인증키 문제: 모든 작업을 한 시간 쉬었다 다시 본다(포털 반영이 늦는 경우가 있다).
+  소·돼지와 조사가격은 활용신청이 따로라, 그 작업만 쉰다(채소 수집은 그대로 간다).
 - 포털 한도·스스로 정한 예산을 다 썼으면: 그 작업은 다음 날(KST 자정 5분 뒤)까지 쉰다.
 - 실시간 호출을 예산의 70% 넘게 썼으면 전체 재동기화를 건너뛰고 증분만 한다.
 
@@ -53,6 +54,7 @@ class Job:
     last_error: str = ""
     last_error_kind: str = ""
     last_error_code: str = ""  # 포털 결과 코드(05 등). 화면에 짧게 보일 때 쓴다
+    solo: bool = False  # 활용신청이 따로인 자료: 인증키 문제가 나도 이 작업만 쉰다
     hold: str = ""  # 쉬는 까닭(한도·예산)
 
     def public(self) -> dict:
@@ -105,7 +107,9 @@ class Runner:
         self.jobs: list[Job] = [
             Job("codes", "코드표", settings.codes_every_s, self._codes, api="codes"),
             Job("realtime", "실시간 경매", settings.poll_every_s, self._realtime, api="realtime"),
+            *([Job("meat", "소·돼지 경매", settings.meat_every_s, self._meat, api="meat", solo=True)] if collector and collector.food.ek else []),
             Job("settle", "정산정보", settings.settle_every_s, self._settle, api="settle"),
+            Job("survey", "조사가격", settings.survey_every_s, self._survey, api="survey", solo=True),
             Job("rollup", "시세 집계", settings.rollup_every_s, self._rollup),
             Job("forecast", "예측·채점", settings.forecast_every_s, self._forecast),
             Job("orders", "발주(가상 체인)", settings.orders_every_s, self._orders),
@@ -177,6 +181,12 @@ class Runner:
         new += sum(r.new for r in filled)
         return f"최근 {self.s.settle_refresh_days}일 {refreshed}쌍 다시 · 덜 찬 날 {len(again)}쌍 다시 · 지난날 {len(filled)}쌍 채움 · 새 행 {new:,}"
 
+    def _meat(self) -> str:
+        return self.col.food.poll_meat()  # type: ignore[union-attr]
+
+    def _survey(self) -> str:
+        return self.col.food.poll_survey()  # type: ignore[union-attr]
+
     def _rollup(self) -> str:
         return prices.rollup(self.conn, self._now())
 
@@ -188,7 +198,7 @@ class Runner:
 
     def _purge(self) -> str:
         out = self.col.purge()  # type: ignore[union-attr]
-        names = {"trades": "낙찰", "settlements": "정산", "daily_items": "시세 집계", "forecasts": "예측", "chain": "가상 체인 기록", "calls": "호출 기록"}
+        names = {"trades": "낙찰", "settlements": "정산", "daily_items": "시세 집계", "forecasts": "예측", "chain": "가상 체인 기록", "calls": "호출 기록", "food": "고기·수산물"}
         return "지움: " + ", ".join(f"{names.get(k, k)} {v:,}행" for k, v in out.items())
 
     # ---- 돌리기 -----------------------------------------------------------
@@ -215,7 +225,9 @@ class Runner:
             job.last_error = str(e)[:300]
             job.last_error_kind = e.kind
             job.last_error_code = e.code
-            if e.kind == "auth":
+            if e.kind == "auth" and job.solo:
+                job.next_at = now + self.s.auth_hold_s
+            elif e.kind == "auth":
                 self.hold_until = now + self.s.auth_hold_s
                 self.hold_reason = f"{KIND_LABEL['auth']}: {self.s.auth_hold_s // 60}분 뒤 다시 확인"
                 for j in self.jobs:
