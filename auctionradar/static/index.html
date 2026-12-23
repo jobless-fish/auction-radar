@@ -35,9 +35,24 @@
     <p class="ai-line" id="e-line" hidden><strong>Claude 한 줄 요약</strong> <span id="e-head"></span> <small id="e-sub"></small> <a class="more" href="explain.html">근거 숫자와 함께 보기</a></p>
   </div>
 
-  <section class="view cockpit" data-view="한눈에 보기">
+  <section class="view trends" data-view="시장 동향">
     <div class="kpis" id="glance" data-pane="한눈에" aria-label="요약"></div>
-    <article class="card" data-pane="한눈에" id="card-board">
+    <article class="card" data-pane="한눈에" id="card-fields">
+      <header><h2>전체 동향 <small class="h-sub">한 달 전 값을 0%로</small></h2>
+        <div class="fields" id="fields" role="group" aria-label="강조할 분야"></div></header>
+      <div class="body scroll fit">
+        <div class="chart" id="chart-fields"></div>
+        <details class="as-table"><summary>표로 보기</summary><div><table class="tbl" id="tbl-fields"></table></div></details>
+      </div>
+    </article>
+    <article class="card" data-pane="중분류" id="card-mids">
+      <header><h2>중분류 동향 <small class="h-sub">한 달 전보다 얼마나</small></h2><p class="hint" id="mid-say" aria-live="polite"></p></header>
+      <div class="body scroll"><div class="mids" id="mids" role="group" aria-label="중분류"></div></div>
+    </article>
+  </section>
+
+  <section class="view cockpit" data-view="문제와 제안">
+    <article class="card" data-pane="시황판" id="card-board">
       <header class="with-seg"><h2>1. 오늘의 시황판 <small class="h-sub">누르면 세부</small></h2>
         <div class="seg" id="kinds" role="group" aria-label="시황판 묶음">
           <button type="button" data-kind="pick" aria-pressed="true">채소</button>
@@ -121,6 +136,8 @@
   식당 체인의 매장·메뉴·판매·재고·발주는 지어낸 것이고, 가격은 경매 자료에서 계산합니다.
   제안은 오늘 값에서 규칙으로 만듭니다. <span id="board-note"></span>
   <span id="foot-method"></span>
+  동향: 품목마다 한 달 전(28~32일 전 가운데 값)을 0%로 놓고 묶습니다. 채소·과일은 한 달 동안 팔린 금액으로 무게를 주고, 고기는 한우와 돼지를 반씩,
+  수산물은 조사 품목을 같은 무게로 셉니다. 수산물은 하루 한 번 조사한 값이라 한 달·한 주·하루 전과 조사일만 이었습니다.
   </div></details>
 </footer>
 <div class="tip" id="tip" role="tooltip" hidden></div>

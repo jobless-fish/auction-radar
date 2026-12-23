@@ -111,6 +111,7 @@ def test_export_and_swap(fake, conn, settings, clock, tmp_path):
     assert fc["cadence_s"] == 60 and fc["health"] == data["health"] and fc["base"] == "2026-12-16"
     assert [i["label"] for i in fc["next"]] == ["배추"] and set(fc["next"][0]["preds"]) == {"naive"}  # 하루치라 7일 평균(3일 이상)은 아직 없다
     hm = json.loads((out / "data" / "home.json").read_text())
+    assert {"fields", "mids", "missing"} <= hm["trend"].keys()
     assert hm["cadence_s"] == 60 and hm["health"] == data["health"] and hm["day"] == pr["day"] and hm["fictional"] is True
     first = out.resolve()
     publish_site(conn, out, int(clock.t) + 60, settings)

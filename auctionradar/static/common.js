@@ -202,10 +202,10 @@
     for (let v = lo; v <= hi + step / 2; v += step) ticks.push(Number(v.toFixed(6)));
     return [lo, hi, ticks];
   }
-  function frame(box, label, m) {
+  function frame(box, label, m, min = 170) {
     box.replaceChildren();
     const W = Math.max(260, box.clientWidth);
-    const H = Math.max(170, box.clientHeight);
+    const H = Math.max(min, box.clientHeight);
     const s = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": label });
     return { s, W, H, iw: W - m.l - m.r, ih: H - m.t - m.b };
   }

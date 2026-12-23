@@ -38,6 +38,10 @@
   --m1: #257de0;  /* 모델 색: 범주 1·2·3번 (검증한 팔레트) */
   --m2: #f47230;
   --m3: #00b894;
+  --f-veg: #008a17;  /* 분야 색: 채소·과일·고기·수산물. 늘 이름과 함께 쓴다 (밝은 화면·어두운 화면 각각 검증) */
+  --f-fruit: #f2a600;
+  --f-meat: #ee7fac;
+  --f-fish: #257de0;
 }
 @media (prefers-color-scheme: dark) {
   .viz-root {
@@ -77,6 +81,10 @@
     --m1: #338ced;
     --m2: #e76624;
     --m3: #00a888;
+    --f-veg: #008a2c;
+    --f-fruit: #ca9014;
+    --f-meat: #e24d8b;
+    --f-fish: #338ced;
   }
 }
 
@@ -140,9 +148,57 @@ main { flex: 1; min-height: 0; width: 100%; max-width: 1680px; margin: 0 auto; p
 .view.even { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .view.quad { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); }
 .view.cockpit {
-  grid-template: "glance glance glance" auto "board detail advice" minmax(0, 1.25fr) "issues detail advice" minmax(0, 1fr) / minmax(0, 11fr) minmax(0, 12fr) minmax(0, 8.5fr);
+  grid-template: "board detail advice" minmax(0, 1.25fr) "issues detail advice" minmax(0, 1fr) / minmax(0, 11fr) minmax(0, 12fr) minmax(0, 8.5fr);
 }
+.view.trends { grid-template: "glance glance" auto "fields mids" minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr); }
 main[data-mode="wide"] #glance { grid-area: glance; }
+main[data-mode="wide"] #card-fields { grid-area: fields; }
+main[data-mode="wide"] #card-mids { grid-area: mids; }
+.fields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.field { font: inherit; text-align: left; color: inherit; cursor: pointer; display: grid; min-width: 0; padding: 5px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-1); }
+.field:hover { background: var(--hover); }
+.field[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.field:focus-visible, .mid:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.field .f-name { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-secondary); white-space: nowrap; }
+.field .chg { font-size: 18px; font-weight: 700; line-height: 1.3; white-space: nowrap; }
+.field small { color: var(--text-3); font-size: 12px; }
+.sw.veg { background: var(--f-veg); }
+.sw.fruit { background: var(--f-fruit); }
+.sw.meat { background: var(--f-meat); }
+.sw.fish { background: var(--f-fish); }
+.chart .fl { fill: none; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+.chart .fl.veg { stroke: var(--f-veg); }
+.chart .fl.fruit { stroke: var(--f-fruit); }
+.chart .fl.meat { stroke: var(--f-meat); }
+.chart .fl.fish { stroke: var(--f-fish); }
+.chart .fl.mid { stroke: var(--text-primary); stroke-width: 2; stroke-dasharray: 5 4; }
+.chart .fp { stroke: var(--surface-1); stroke-width: 2; }
+.chart .fp.veg { fill: var(--f-veg); }
+.chart .fp.fruit { fill: var(--f-fruit); }
+.chart .fp.meat { fill: var(--f-meat); }
+.chart .fp.fish { fill: var(--f-fish); }
+.chart .fp.mid { fill: var(--text-primary); }
+.chart .dim { opacity: 0.22; }
+.chart .zero { stroke: var(--text-3); stroke-width: 1.5; }
+.chart .f-label { fill: var(--text-primary); font-size: 12px; font-weight: 600; }
+.mids { container-type: inline-size; display: grid; }
+.mid-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 20px; align-items: start; }
+.mid-group h3 { display: flex; align-items: center; gap: 6px; margin: 0; padding: 4px 0 2px; font-size: 13px; }
+.mid-group + .mid-group { margin-top: 6px; }
+.mid { font: inherit; width: 100%; color: inherit; text-align: left; cursor: pointer; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.8fr) minmax(0, 1.3fr) 68px; gap: 8px; align-items: center; padding: 4px 6px; border: 0; border-top: 1px solid var(--grid); background: transparent; }
+.mid:hover { background: var(--hover); }
+.mid[aria-pressed="true"] { background: var(--accent-soft); }
+.mid .m-name { min-width: 0; font-size: 13px; font-weight: 600; line-height: 1.25; }
+.mid .m-name small { display: block; font-weight: 400; font-size: 11px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mid svg { display: block; width: 100%; height: 22px; overflow: visible; }
+.mid .chg { font-size: 13px; font-weight: 600; text-align: right; white-space: nowrap; }
+.mid .spark { fill: none; stroke: var(--text-secondary); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.mid .axis { stroke: var(--axis); stroke-width: 1; }
+.mid .up { fill: var(--up); }
+.mid .down { fill: var(--down); }
+main[data-mode="pane"] .fields { gap: 6px; }
+@media (max-width: 480px) { .field { padding: 4px 6px; } .field .chg { font-size: 13px; } .field .chg i { margin-right: 1px; } }
+@container (max-width: 470px) { .mid-cols { grid-template-columns: minmax(0, 1fr); } .mid-cols > div + div { margin-top: 6px; } }
 main[data-mode="wide"] #card-board { grid-area: board; }
 main[data-mode="wide"] #card-issues { grid-area: issues; }
 main[data-mode="wide"] #detail { grid-area: detail; }
@@ -587,7 +643,7 @@ a.tile .chg { margin-left: auto; }
 /* 좁거나 낮은 화면: 섹션을 하나씩 보인다(common.js panes) */
 main[data-mode="pane"] .panes { order: -1; }
 main[data-mode="pane"] .view { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
-main[data-mode="pane"] .view.cockpit:has(#glance:not(.off)) { grid-template-rows: auto minmax(0, 1fr); }
+main[data-mode="pane"] .view.trends:has(#glance:not(.off)) { grid-template-rows: auto minmax(0, 1fr); }
 main[data-mode="pane"] .intro.scroll { flex: 1; min-height: 0; }
 
 @media (max-width: 1280px) {
@@ -614,7 +670,20 @@ main[data-mode="pane"] .intro.scroll { flex: 1; min-height: 0; }
   #glance .kpi .sub { display: none; }
   .foot { padding: 0 12px 6px; }
 }
+@media (max-height: 820px) and (min-width: 1101px) {
+  .mid { padding: 2px 6px; grid-template-columns: 78px minmax(0, 0.7fr) minmax(0, 1.2fr) 66px; gap: 6px; }
+  .mid .m-name { white-space: nowrap; }
+  .mid .m-name small { display: none; }  /* 한 화면에 다 보이는 것이 먼저. 품목은 눌러서 본다 */
+  .mid-group + .mid-group { margin-top: 2px; }
+}
 @media (max-height: 560px) {
+  #card-fields > header { display: flex; align-items: center; gap: 12px; padding: 6px 10px 2px; }
+  #card-fields > header h2 { white-space: nowrap; }
+  #card-fields .fields { flex: 1; margin: 0; }
+  #card-fields .field { display: flex; gap: 6px; align-items: baseline; padding: 2px 8px; }
+  #card-fields .field .chg { font-size: 13px; }
+  #card-fields .h-sub, #card-fields .as-table { display: none; }
+  .card .body.fit #chart-fields { min-height: 110px; }
   .top { padding: 4px 12px; }
   .brand-text small, .hint, .updated, .home .intro p:not(.ai-line), #glance .kpi .sub { display: none; }
   main { padding: 8px 12px 4px; gap: 8px; }

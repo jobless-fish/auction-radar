@@ -83,7 +83,7 @@ def test_backfills_one_past_day_per_run_then_stops(fake, conn, small, clock):
     c = collector(fake, conn, small, clock)
     clock.t = datetime(2026, 12, 16, 20, 0, tzinfo=KST).timestamp()  # 경매 시간 밖에도 지난날은 채운다
     texts = [c.food.poll_meat() for _ in range(4)]
-    assert [t.split(" · ")[1:] for t in texts] == [["지난날 12-15 5마리 채움"], ["지난날 12-14 5마리 채움"], ["지난날 12-13 5마리 채움"], []]
+    assert [[p for p in t.split(" · ") if p.startswith("지난날 12")] for t in texts] == [["지난날 12-15 5마리 채움"], ["지난날 12-14 5마리 채움"], ["지난날 12-13 5마리 채움"], []]
     assert not meat_calls(fake)  # 오늘 것은 부르지 않는다
     n = len(fake.calls)
     c.food.poll_meat()
@@ -205,7 +205,7 @@ def test_backfill_leaves_budget_for_live(fake, conn, small, clock):
     fake.meat[("cattle", "2026-12-15")] = [carcass(i, "1000", 20000, day="2026-12-15") for i in range(5)]
     c = collector(fake, conn, replace(small, meat_daily_budget=200), clock)
     clock.t = datetime(2026, 12, 16, 9, 0, tzinfo=KST).timestamp()
-    assert "지난날" not in c.food.poll_meat()  # 아침: 남은 실시간 몫이 더 크다
+    assert "지난날 12" not in c.food.poll_meat()  # 아침: 남은 실시간 몫이 더 크다
     clock.t = datetime(2026, 12, 16, 19, 0, tzinfo=KST).timestamp()
     assert "지난날 12-15 5마리 채움" in c.food.poll_meat()
 

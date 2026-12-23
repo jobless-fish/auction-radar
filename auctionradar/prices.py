@@ -391,7 +391,8 @@ def volume(h: History, per_day: dict, day: str, base: float, done: bool) -> dict
     return out
 
 
-def snapshot(conn: sqlite3.Connection, now: int) -> dict:
+def snapshot(conn: sqlite3.Connection, now: int, keep: dict | None = None) -> dict:
+    """keep을 주면 읽은 지난 날 집계와 오늘 낙찰을 남겨, 동향 그래프(trend.py)가 다시 읽지 않게 한다."""
     today = kst_day(now)
     counts = [(r[0], r[1]) for r in conn.execute(
         "SELECT trd_date, COUNT(*) FROM trades WHERE trd_date BETWEEN ? AND ? GROUP BY trd_date ORDER BY trd_date",
@@ -505,6 +506,9 @@ def snapshot(conn: sqlite3.Connection, now: int) -> dict:
     state = None
     if cur:
         state = "진행 중" if ats and now - max(ats) < 3600 else "마감"
+    if keep is not None:
+        enough = not rows or len(live) >= USABLE_SHARE * median(rows.values())  # 새벽에 막 시작한 날은 몇 시장 값뿐이다
+        keep.update(history=h, live=live_by, day=cur, state=state, enough=enough)
     lv = [i for i in items if i["watch"]]
     return {
         "generated_at": now,

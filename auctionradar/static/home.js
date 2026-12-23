@@ -1,8 +1,8 @@
-// auction-radar 첫 화면. data/home.json을 읽어 ① 한눈에 보기 ② 지금 볼 문제와 세부 ③ 사용자별 제안을 그린다.
+// auction-radar 첫 화면. data/home.json을 읽어 ① 시장 동향(전체·중분류 그래프) ② 지금 볼 문제와 세부 ③ 사용자별 제안을 그린다.
 // 품목 세부는 경매 → 시세 → 원가 → 발주 → 승인 순서다. 문제와 제안의 문장은 서버(advice.py)가 만든다.
 (() => {
   "use strict";
-  const { $, el, table, n, won, md, wd, hm, mdhm, changeEl, amount, volumeText, legend, renderStatus, kpi, showPane, per, srcText, trendLegend, trendChart, start } = window.AR;
+  const { $, el, table, n, won, md, wd, hm, mdhm, changeEl, amount, volumeText, legend, renderStatus, kpi, showPane, per, srcText, trendLegend, trendChart, withTip, svg, frame, yAxis, niceRange, hover, pct, noneText, start } = window.AR;
   const STEPS = ["s-auction", "s-price", "s-cost", "s-order", "s-approve"];
   const LEVEL = { spike_up: "급등", up: "상승", flat: "평소와 비슷", down: "하락", spike_down: "급락" };
   const kg = (v) => Number(v).toLocaleString("ko-KR", { maximumFractionDigits: 1 });
@@ -153,6 +153,141 @@
     if (!v || !v.done) return "";
     return v.level === "more" ? "물량 ▲" : v.level === "less" ? "물량 ▼" : amount(v.now, x.basis);
   }
+  // ---- 시장 동향: 분야 네 줄을 한 그래프에, 중분류는 한 줄씩 작은 흐름과 막대로
+  const FIELD = [["veg", "채소"], ["fruit", "과일"], ["meat", "고기"], ["fish", "수산물"]];
+  const DAY = 86400000;
+  const at = (d) => Date.parse(`${d}T00:00:00Z`);
+  let focus = { field: null, mid: null }; // 강조한 분야, 겹쳐 볼 중분류
+  function setFocus(field, mid) {
+    focus = { field, mid };
+    renderTrends(data);
+  }
+  function renderTrends(d) {
+    const t = d.trend;
+    if (!t) return;
+    const by = Object.fromEntries(t.fields.map((f) => [f.key, f]));
+    const mid = t.mids.find((m) => m.key === focus.mid) || null;
+    const field = mid ? mid.field : by[focus.field] ? focus.field : null;
+    const had = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.key : null;
+    $("fields").replaceChildren(...FIELD.map(([key, label]) => {
+      const f = by[key];
+      const b = el("button", "field");
+      b.type = "button";
+      b.dataset.key = key;
+      b.disabled = !f;
+      b.setAttribute("aria-pressed", field === key ? "true" : "false");
+      const name = el("span", "f-name");
+      name.append(el("i", `sw ${key}`), document.createTextNode(label));
+      b.append(name, f ? changeEl(f.change) : el("small", "", "모으는 중"));
+      b.title = f ? `${label}: 한 달 전보다 ${pct(f.change)}` : `${label}: 한 달 전 값을 모으는 중입니다`;
+      b.addEventListener("click", () => setFocus(field === key && !mid ? null : key, null));
+      return b;
+    }));
+    fieldChart($("chart-fields"), t, field, mid);
+    table($("tbl-fields"), ["날짜", ...t.fields.map((f) => ({ t: f.label, num: 1 }))],
+      [...new Set(t.fields.flatMap((f) => f.points.map((p) => p[0])))].sort().reverse().map((day) => [`${day} (${wd(day)})`,
+        ...t.fields.map((f) => { const p = f.points.find((x) => x[0] === day); return p ? pct(p[1]) : "-"; })]), "아직 없음");
+    renderMids(t, mid);
+    if (had) document.querySelector(`#card-fields [data-key="${had}"], #card-mids [data-key="${had}"]`)?.focus({ preventScroll: true });
+  }
+  function fieldChart(box, t, field, mid) {
+    const lines = t.fields.map((f) => ({ cls: f.key, label: f.label, points: f.points, dim: field && f.key !== field }));
+    if (mid) lines.push({ cls: "mid", label: mid.label, points: mid.points, dim: false });
+    const m = { l: 44, r: 104, t: 12, b: 22 };
+    const f = frame(box, `분야별 한 달 동향. ${t.fields.map((x) => `${x.label} ${pct(x.change)}`).join(", ")}`, m, 110);
+    if (!lines.length) { noneText(f, m, "한 달 전 값이 모이면 그려집니다"); box.append(f.s); return; }
+    const vals = lines.flatMap((l) => l.points.map((p) => p[1]));
+    const [lo, hi, ticks] = niceRange(Math.min(0, ...vals), Math.max(0, ...vals));
+    const days = [...new Set(lines.flatMap((l) => l.points.map((p) => p[0])))].sort();
+    const a = at(days[0]);
+    const z = Math.max(at(days[days.length - 1]), a + DAY);
+    const x = (day) => m.l + ((at(day) - a) / (z - a)) * f.iw;
+    const y = (v) => m.t + (1 - (v - lo) / (hi - lo)) * f.ih;
+    yAxis(f.s, ticks, y, m, f.W, (v) => `${v > 0 ? "+" : ""}${Math.round(v * 100)}%`);
+    f.s.append(svg("line", { x1: m.l, x2: m.l + f.iw, y1: y(0), y2: y(0), class: "zero" }));
+    const span = Math.round((z - a) / DAY);
+    const step = Math.max(1, Math.ceil(span / Math.max(2, Math.floor(f.iw / 70))));
+    for (let back = 0; back <= span; back += step) {
+      const day = new Date(z - back * DAY).toISOString().slice(0, 10);
+      const tx = svg("text", { x: x(day), y: f.H - 6, "text-anchor": "middle", class: "tick" });
+      tx.textContent = back === 0 && day === t.day && t.live ? "오늘" : md(day);
+      f.s.append(tx);
+    }
+    for (const l of lines) {
+      const g = svg("g", { class: l.dim ? "dim" : "" });
+      g.append(svg("path", { d: l.points.map((p, i) => `${i ? "L" : "M"}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join(""), class: `fl ${l.cls}` }));
+      const dots = l.points.length < 8 ? l.points : l.points.slice(-1);
+      for (const p of dots) g.append(svg("circle", { cx: x(p[0]), cy: y(p[1]), r: 4.5, class: `fp ${l.cls}` }));
+      f.s.append(g);
+    }
+    // 끝 이름표: 서로 겹치면 아래로 밀고, 넘치면 전체를 끌어올린다
+    const ends = lines.map((l) => ({ l, y: y(l.points[l.points.length - 1][1]) })).sort((p, q) => p.y - q.y);
+    ends.forEach((e, i) => { if (i) e.y = Math.max(e.y, ends[i - 1].y + 16); });
+    const bottom = m.t + f.ih;
+    for (let i = ends.length - 1, max = bottom; i >= 0; i -= 1, max -= 16) ends[i].y = Math.min(ends[i].y, max);
+    for (const e of ends) {
+      const tx = svg("text", { x: m.l + f.iw + 10, y: e.y + 4, class: e.l.dim ? "f-label dim" : "f-label" });
+      tx.textContent = `${e.l.label} ${pct(e.l.points[e.l.points.length - 1][1])}`;
+      f.s.append(tx);
+    }
+    const lead = lines.find((l) => !l.dim) || lines[0];
+    hover(f, m, days.map(x), (i) => {
+      const day = days[i];
+      const rows = lines.map((l) => [l, l.points.filter((p) => p[0] <= day).pop()]).filter(([, p]) => p);
+      const own = rows.find(([l]) => l === lead);
+      return { x: x(day), y: y((own || rows[0])[1][1]), text: `${day} (${wd(day)}) · 한 달 전과 견줘\n${rows.map(([l, p]) => `${l.label} ${pct(p[1])}${p[0] === day ? "" : ` (${md(p[0])} 값)`}`).join("\n")}` };
+    });
+    box.append(f.s);
+  }
+  function renderMids(t, mid) {
+    // 막대는 모든 줄이 같은 눈금이고 0의 자리도 같다. 오른 쪽이 길면 그만큼 0을 왼쪽에 둔다
+    const lo = Math.min(-0.02, ...t.mids.map((m) => m.change));
+    const hi = Math.max(0.02, ...t.mids.map((m) => m.change));
+    const scale = (v) => ((v - lo) / (hi - lo)) * 100;
+    const groups = FIELD.map(([key, label]) => {
+      const rows = t.mids.filter((m) => m.field === key).sort((a, b) => b.change - a.change);
+      if (!rows.length) return null;
+      const s = el("section", "mid-group");
+      const h = el("h3");
+      h.append(el("i", `sw ${key}`), document.createTextNode(label));
+      s.append(h, ...rows.map((m) => midRow(m, m === mid, scale)));
+      return s;
+    });
+    const cols = el("div", "mid-cols");
+    const left = el("div");
+    const right = el("div");
+    left.append(...groups.slice(0, 1).filter(Boolean));
+    right.append(...groups.slice(1).filter(Boolean));
+    cols.append(...[left, right].filter((c) => c.children.length));
+    $("mids").replaceChildren(t.mids.length ? cols : el("p", "note", "한 달 전 값이 모이면 채워집니다."));
+    $("mid-say").textContent = mid
+      ? `${mid.label} 안에서: ${mid.items.map((i) => `${i.label} ${pct(i.change)}`).join(" · ")}${mid.n > mid.items.length ? ` 등 ${mid.n}품목` : ""}`
+      : "선은 한 달 흐름, 막대는 오르내린 폭. 누르면 품목이 나옵니다.";
+  }
+  function midRow(m, on, scale) {
+    const b = el("button", "mid");
+    b.type = "button";
+    b.dataset.key = m.key;
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+    const name = el("span", "m-name", m.label);
+    if (m.eg !== m.label) name.append(el("small", "", m.eg));
+    const a = at(m.points[0][0]);
+    const z = at(m.points[m.points.length - 1][0]);
+    const top = Math.max(0.1, ...m.points.map((p) => Math.abs(p[1]))); // 흐름은 모양만 본다. ±10%보다 작은 움직임은 크게 부풀리지 않는다
+    const sy = (v) => 12 - (v / top) * 11;
+    const spark = svg("svg", { viewBox: "0 0 100 24", preserveAspectRatio: "none", "aria-hidden": "true" });
+    spark.append(svg("line", { x1: 0, x2: 100, y1: 12, y2: 12, class: "axis" }),
+      svg("path", { d: m.points.map((p, i) => `${i ? "L" : "M"}${(((at(p[0]) - a) / (z - a || 1)) * 100).toFixed(1)},${sy(p[1]).toFixed(1)}`).join(""), class: "spark" }));
+    const bar = svg("svg", { "aria-hidden": "true" });
+    const zero = scale(0);
+    const end = scale(m.change);
+    bar.append(svg("rect", { x: `${Math.min(zero, end)}%`, y: 5, width: `${Math.abs(end - zero)}%`, height: 12, rx: 2, class: m.change >= 0 ? "up" : "down" }),
+      svg("line", { x1: `${zero}%`, x2: `${zero}%`, y1: 0, y2: 22, class: "axis" }));
+    b.append(name, spark, bar, changeEl(m.change));
+    b.addEventListener("click", () => setFocus(on ? null : m.field, on ? null : m.key));
+    withTip(b, `${m.label} (${m.points[0][0]} → ${m.points[m.points.length - 1][0]})\n${m.items.map((i) => `${i.label} ${pct(i.change)}`).join("\n")}`);
+    return b;
+  }
   function renderExplain(d) {
     const e = d.explain;
     $("e-line").hidden = !e;
@@ -240,6 +375,7 @@
     const it = itemOf(d, id);
     renderStatus(d, now);
     $("glance").replaceChildren(...d.glance.map((g) => kpi(g.label, g.value, "", g.sub, g.level)));
+    renderTrends(d);
     renderPick(d, it);
     renderFood(d);
     renderExplain(d);
@@ -248,5 +384,5 @@
     renderAdvice(d);
     $("foot-method").textContent = ` 원가는 경매가에 유통 비용을 더해(×${d.markup}) 계산합니다.`;
   }
-  start({ url: "data/home.json", render, tick: renderStatus, resize: (d) => renderDetail(d, current(d), itemOf(d, current(d))) });
+  start({ url: "data/home.json", render, tick: renderStatus, resize: (d) => { renderTrends(d); renderDetail(d, current(d), itemOf(d, current(d))); } });
 })();

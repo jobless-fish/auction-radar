@@ -36,6 +36,7 @@ MAX_PAGES = 250  # 하루치를 받다 끝없이 돌지 않게
 SMALL_PAGE = 100  # 한 번에 이보다 적게 주면 끝까지 받기에 호출이 많이 든다
 DAY_COST = 350  # 소의 하루치 낙찰을 받는 데 남겨 둘 호출(많은 날 3,500마리를 10마리씩)
 MISS_OK = 0.02  # 이만큼까지 빠진 날은 다 받은 날로 친다
+OFFICIAL_PER_RUN = 10
 WHOLE = "closed = 1 AND last_full_at IS NOT NULL"  # 끝까지 받은 날. 나머지 날의 평균은 지난 값으로 쓰지 않는다
 READ_DAYS = 60  # 화면이 읽는 지난 날(달력 일)
 DAY_DONE_HOUR = 17  # 이 시각이 지나야 그날 경매가 다 모였다고 본다(가장 늦은 제주 돼지가 16시에 끝난다)
@@ -235,9 +236,7 @@ class FoodCollector:
                 parts.append(f"{name} 새 낙찰 {r.new:,}/오늘 {self._count(kind, today):,}{' (전체 맞춤)' if full else ''}")
         else:
             parts.append("경매 시간 밖")
-        back = self._backfill(today)
-        if back:
-            parts.append(back)
+        parts += [t for t in (self._fill_official(today), self._backfill(today)) if t]
         return " · ".join(parts)
 
     def _backfill(self, today: str) -> str:
@@ -249,17 +248,13 @@ class FoodCollector:
         if used + reserve > self.s.meat_daily_budget:
             return ""
         ok = {(r[0], r[1]) for r in self.conn.execute(f"SELECT trd_date, kind FROM meat_state WHERE {WHOLE}")}
-        ok |= {(r[0], "cattle") for r in self.conn.execute("SELECT DISTINCT trd_date FROM meat_official")}
         for back in range(1, self.s.meat_backfill_days + 1):
             day = shift_day(today, -back)
-            todo = [k for k in KINDS if (day, k) not in ok]
+            todo = [k for k in KINDS if (day, k) not in ok and not self._small_pages(k)]  # 소의 지난날은 하루 평균으로 끝
             if not todo:
                 continue
             n = 0
             for kind in todo:
-                if self._small_pages(kind):
-                    n += self._official(day)
-                    continue
                 r = self._pull(kind, day, full=True)
                 n += r.rows
                 if r.full:
@@ -267,12 +262,22 @@ class FoodCollector:
             return f"지난날 {day[5:]} {n:,}마리 채움"
         return ""
 
+    def _fill_official(self, today: str) -> str:
+        """지난날의 하루 평균을 먼저 채운다. 하루에 호출 한 번이라 실시간 몫을 거의 쓰지 않고, 첫 화면의 한 달 흐름이 여기서 나온다."""
+        have = {r[0] for r in self.conn.execute("SELECT trd_date FROM meat_official WHERE item = 'meat:pig'")}
+        todo = [d for b in range(1, self.s.meat_backfill_days + 1) if (d := shift_day(today, -b)) not in have][:OFFICIAL_PER_RUN]
+        used = self.conn.execute("SELECT COUNT(*) FROM calls WHERE kst_day = ? AND api LIKE 'meat.%'", (today,)).fetchone()[0]
+        if not todo or used + len(todo) + 100 > self.s.meat_daily_budget:
+            return ""
+        n = sum(self._official(d) for d in todo)
+        return f"지난날 하루 평균 {len(todo)}일({todo[-1][5:]}까지) {n:,}마리 채움"
+
     def _official(self, day: str) -> int:
-        """소의 지난날: 한 번 호출로 오는 시장별 하루 평균을 마릿수로 가중한다. 등급별 값과 무게는 없다."""
+        """한 번 호출로 오는 시장별 하루 평균을 마릿수로 가중한다. 등급별 값과 무게는 없다. 돼지는 탕박."""
         rows = self.ek.fetch("summary", auctDate=day.replace("-", ""))  # type: ignore[union-attr]
         total = 0
         out = []
-        for key, name in (("meat:hanwoo", "hanwoo"), ("meat:yukwoo", "yukwoo")):
+        for key, name in (("meat:hanwoo", "hanwoo"), ("meat:yukwoo", "yukwoo"), ("meat:pig", "skinY")):
             amt = cnt = 0.0
             for r in rows:
                 p, c = num(r.get(f"{name}AuctAmt")) or 0, num(r.get(f"{name}AuctCnt")) or num(r.get(f"{name}AuctexpectCnt")) or 0
@@ -440,7 +445,7 @@ def _survey(conn: sqlite3.Connection, want: str) -> dict:
                 others.append({"se": orows[-1]["se_nm"], "price": _r(orows[-1]["price"] / od), "basis": ob})
         name = r["item_nm"] if r["vrty_nm"] in ("", r["item_nm"]) else f"{r['item_nm']} {r['vrty_nm']}"
         items.append({
-            "key": f"{want}:" + ":".join(key), "label": name, "grade": HANJA.get(r["grd_nm"], r["grd_nm"]), "se": r["se_nm"], "watch": False, "basis": basis, "kind": "survey",
+            "key": f"{want}:" + ":".join(key), "name": r["item_nm"], "label": name, "grade": HANJA.get(r["grd_nm"], r["grd_nm"]), "se": r["se_nm"], "watch": False, "basis": basis, "kind": "survey",
             "group": "수산물" if want == "fish" else "축산물", "date": r["exmn_date"], "today": {"price": at(r["price"]), "n": 1},
             "ago": {k: at(r[k]) for k in ("dd1", "ww1", "mm1", "yy1")}, "change": change, "others": others,
             "level": classify(prices.MIN_TODAY_TRADES, change, None, True, change is not None),
