@@ -244,26 +244,27 @@
       box.append(s);
     }
   }
-  // 가까운 점 하나를 짚는 십자선과 말풍선
+  // 가까운 날을 짚는 십자선과 말풍선. 점은 기본 하나(y), 여러 선을 한꺼번에 짚으면 marks=[[y, 색 이름]]로 선마다 하나씩
   function hover(f, m, xs, onPick) {
     const cross = svg("line", { y1: m.t, y2: m.t + f.ih, class: "cross", visibility: "hidden" });
-    const dot = svg("circle", { r: 5, class: "pick", visibility: "hidden" });
+    const dots = svg("g", { visibility: "hidden" });
     const hit = svg("rect", { x: m.l, y: m.t, width: f.iw, height: f.ih, class: "hit" });
-    f.s.append(cross, dot, hit);
+    f.s.append(cross, dots, hit);
     const pick = (e) => {
       const r = f.s.getBoundingClientRect();
       const px = ((e.clientX - r.left) / r.width) * f.W;
       let best = 0;
       xs.forEach((x, i) => { if (Math.abs(x - px) < Math.abs(xs[best] - px)) best = i; });
-      const { x, y, text } = onPick(best);
+      const { x, y, text, marks = [[y, ""]] } = onPick(best);
       cross.setAttribute("x1", x); cross.setAttribute("x2", x); cross.setAttribute("visibility", "visible");
-      dot.setAttribute("cx", x); dot.setAttribute("cy", y); dot.setAttribute("visibility", "visible");
+      dots.replaceChildren(...marks.map(([cy, cls]) => svg("circle", { cx: x, cy, r: 5, class: cls ? `fp ${cls}` : "pick" })));
+      dots.setAttribute("visibility", "visible");
       showTip(e, text);
       moveTip(e);
     };
     hit.addEventListener("mousemove", pick);
     hit.addEventListener("mouseenter", pick);
-    hit.addEventListener("mouseleave", () => { cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); hideTip(); });
+    hit.addEventListener("mouseleave", () => { cross.setAttribute("visibility", "hidden"); dots.setAttribute("visibility", "hidden"); hideTip(); });
   }
 
   // ---- 최근 거래일 추이: 하루 평균(선·점) + 오늘(빈 점, 잠정) + 평소 계산 구간(옅은 띠)·평소(점선) ----

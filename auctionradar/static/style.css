@@ -184,6 +184,8 @@ header.line h2 { flex: none; }
 .sw.meat { background: var(--f-meat); }
 .sw.fish { background: var(--f-fish); }
 .fl { fill: none; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+.fl.skip, .fl.mid.skip { stroke-dasharray: 1 6; }  /* 값이 없는 날을 건너뛴 구간 */
+.m-line.skip { stroke-dasharray: 1 4; }
 .fl.veg { stroke: var(--f-veg); }
 .fl.fruit { stroke: var(--f-fruit); }
 .fl.meat { stroke: var(--f-meat); }

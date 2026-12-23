@@ -160,6 +160,23 @@
   const DAY = 86400000;
   const at = (d) => Date.parse(`${d}T00:00:00Z`);
   const shut = (ps, y0) => `${smooth(ps)}L${ps[ps.length - 1][0].toFixed(1)},${y0.toFixed(1)}L${ps[0][0].toFixed(1)},${y0.toFixed(1)}Z`; // 곡선과 0% 사이의 면
+  // 곡선을 값이 이어지는 구간과, 값이 없는 날을 건너뛴 구간(점선)으로 나눠 그린다. 주말·휴일 한 번은 이어진 것으로 본다
+  const GAP_DAYS = 4;
+  function strokes(points, ps, cls, attrs) {
+    const curve = smooth(ps);
+    const cmd = curve.includes("C") ? "C" : "L";
+    const [from, ...segs] = curve.slice(1).split(cmd);
+    const d = { on: "", off: "" };
+    let start = from;
+    let prev = "";
+    segs.forEach((seg, i) => {
+      const kind = at(points[i + 1][0]) - at(points[i][0]) > GAP_DAYS * DAY ? "off" : "on";
+      d[kind] += `${kind === prev ? "" : `M${start}`}${cmd}${seg}`;
+      start = seg.split(" ").pop();
+      prev = kind;
+    });
+    return ["on", "off"].filter((k) => d[k]).map((k) => svg("path", { d: d[k], class: k === "off" ? `${cls} skip` : cls, ...attrs }));
+  }
   let focus = { field: null, mid: null }; // 강조한 분야, 겹쳐 볼 종류
   function setFocus(field, mid) {
     focus = { field, mid };
@@ -239,7 +256,7 @@
     }
     const ps = f.points.map((p) => [x(p[0]), y(p[1])]);
     s.append(svg("path", { d: shut(ps, y(0)), fill: wash(s, `avg-${f.key}`, f.key, m.t, y(0), m.t + ih, 0.45) }),
-      svg("path", { d: smooth(ps), class: `fl ${f.key}` }));
+      ...strokes(f.points, ps, `fl ${f.key}`));
     for (const p of ps.length < 8 ? ps.slice(0, -1) : []) s.append(svg("circle", { cx: p[0], cy: p[1], r: 3, class: `fp ${f.key}` })); // 날이 드문드문하면 점으로 밝힌다
     const dot = svg("circle", { r: 4.5, class: `fp ${f.key}` });
     s.append(dot);
@@ -297,7 +314,7 @@
     for (const l of lines) {
       const g = svg("g", { class: l.dim ? "dim" : "" });
       if (!l.dim) g.append(svg("path", { d: smooth(spots(l)), class: "halo" }));
-      g.append(svg("path", { d: smooth(spots(l)), class: `fl ${l.cls}` }));
+      g.append(...strokes(l.points, spots(l), `fl ${l.cls}`));
       const dots = l.points.length < 8 ? l.points : l.points.slice(-1);
       for (const p of dots) g.append(svg("circle", { cx: x(p[0]), cy: y(p[1]), r: p === l.points[l.points.length - 1] ? 5 : 3.5, class: `fp ${l.cls}` }));
       f.s.append(g);
@@ -318,12 +335,13 @@
       g.append(tx);
       f.s.append(g);
     }
-    const lead = lines.find((l) => !l.dim) || lines[0];
     hover(f, m, days.map(x), (i) => {
       const day = days[i];
-      const rows = lines.map((l) => [l, l.points.filter((p) => p[0] <= day).pop()]).filter(([, p]) => p);
-      const own = rows.find(([l]) => l === lead);
-      return { x: x(day), y: y((own || rows[0])[1][1]), text: `${day} (${wd(day)}) · 한 달 전과 견줘\n${rows.map(([l, p]) => `${l.label} ${pct(p[1])}${p[0] === day ? "" : ` (${md(p[0])} 값)`}`).join("\n")}` };
+      const rows = lines.map((l) => [l, l.points.find((p) => p[0] === day)]);
+      const got = rows.filter(([, p]) => p); // 그날 값이 있는 선에만 점을 찍는다
+      const none = rows.filter(([, p]) => !p).map(([l]) => l.label);
+      return { x: x(day), marks: got.map(([l, p]) => [y(p[1]), l.cls]),
+        text: `${day} (${wd(day)}) · 한 달 전과 견줘\n${got.map(([l, p]) => `${l.label} ${pct(p[1])}`).join("\n")}${none.length ? `\n${none.join("·")}: 이날 값 없음` : ""}` };
     });
     box.append(f.s);
   }
@@ -394,7 +412,6 @@
     const x = (d) => 3 + ((at(d) - a) / (z - a || 1)) * (W - 9);
     const y = (v) => 4 + (1 - (v - lo) / (hi - lo)) * (H - 8);
     const ps = m.points.map((p) => [x(p[0]), y(p[1])]);
-    const line = smooth(ps);
     const area = shut(ps, y(0));
     const id = `clip-${m.key.replace(/[^a-z0-9가-힣]/g, "-")}`;
     for (const [cls, top, h] of [["up", 0, y(0)], ["down", y(0), H - y(0)]]) {
@@ -403,7 +420,7 @@
       s.append(c, svg("path", { d: area, class: `m-area ${cls}`, "clip-path": `url(#${id}-${cls})` }));
     }
     s.append(svg("line", { x1: 0, x2: W, y1: y(0), y2: y(0), class: "m-base" }));
-    for (const cls of ["up", "down"]) s.append(svg("path", { d: line, class: `m-line ${cls}`, "clip-path": `url(#${id}-${cls})` }));
+    for (const cls of ["up", "down"]) s.append(...strokes(m.points, ps, `m-line ${cls}`, { "clip-path": `url(#${id}-${cls})` }));
     const few = m.points.length < 8 ? m.points.slice(0, -1) : []; // 조사한 날이 드문드문하면 점으로 밝힌다
     for (const p of few) s.append(svg("circle", { cx: x(p[0]), cy: y(p[1]), r: 2, class: `m-dot ${p[1] >= 0 ? "up" : "down"}` }));
     const dot = svg("circle", { r: 3.5, class: "m-dot" });
