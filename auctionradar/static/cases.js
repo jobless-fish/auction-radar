@@ -84,6 +84,9 @@
     document.body.append(dlg);
     scrollUi(ui.text);
   }
+  function preload(i) { // 누르자마자 보이게 앞뒤 그림을 미리 받는다
+    new Image().src = new URL(CASES[(i + CASES.length) % CASES.length].img, HERE).href;
+  }
   function go(i) {
     at = (i + CASES.length) % CASES.length;
     const c = CASES[at];
@@ -100,8 +103,10 @@
     ui.text.replaceChildren(top, el("h3", "", c.title), el("h4", "", "어려운 점"), el("p", "", c.pain), el("h4", "", "이렇게 돕습니다"), how,
       el("h4", "", "더 넓히면"), el("p", "", c.next), el("p", "c-note", c.made || "그림 속 회사와 숫자는 모두 예시입니다."));
     ui.text.scrollTop = 0;
-    new Image().src = new URL(CASES[(at + 1) % CASES.length].img, HERE).href; // 다음 그림을 미리 받는다
+    preload(at + 1);
+    preload(at - 1);
   }
+  window.addEventListener("load", () => setTimeout(preload, 1500, 0));
   document.getElementById("cases-open").addEventListener("click", () => {
     if (!dlg) build();
     dlg.showModal();

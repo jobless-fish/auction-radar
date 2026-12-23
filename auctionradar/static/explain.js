@@ -136,7 +136,7 @@
       const all = [...k.points.flatMap((p) => p.refs), ...(ORDERS ? k.stores : []).flatMap((s) => [...s.refs, ...s.changes.flatMap((x) => x.refs)])];
       all.forEach((r) => used.set(r, (used.get(r) || 0) + 1));
     }
-    $("f-sub").textContent = c ? `${list.length}개 · 해설에 쓴 것 ${used.size}개${sent.length > list.length ? ` · 숨겨 둔 발주 기능의 근거 ${sent.length - list.length}개는 뺌` : ""}` : "";
+    $("f-sub").textContent = c ? `${list.length}개 · 해설에 쓴 것 ${used.size}개${sent.length > list.length ? ` · 숨겨 둔 가상 매장 근거 ${sent.length - list.length}개는 뺌` : ""}` : "";
     const tbl = $("tbl-facts");
     table(tbl, [{ t: "번호" }, { t: "종류" }, { t: "내용", cls: "wrap" }],
       list.map((f) => [{ t: f.id, cls: used.has(f.id) ? "fid used" : "fid" }, KIND[f.kind] || f.kind, { t: f.text, cls: "wrap" }]),
