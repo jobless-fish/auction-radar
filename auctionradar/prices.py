@@ -68,6 +68,8 @@ LIST_ONLY = {"산채류": ("veg", "산나물"), "수실류": ("fruit", "밤·견
 # 수산물 대분류는 '신선 해면어류'처럼 상태와 갈래가 붙어 온다. 앞에서부터 처음 맞는 갈래를 쓴다
 SEA = (("내수면", "민물고기"), ("해면어류", "생선"), ("해면패류", "조개·전복"), ("해면연체류", "오징어·낙지"), ("해면갑각류", "게·새우"),
        ("해조류", "해조류"), ("해면", "멍게·해삼"), ("건제품", "김·미역·건어물"), ("수산가공", "어묵·젓갈"))
+# 살아 있는 채로 거래돼 회로 많이 쓰는 품목. 시세 목록에서 '횟감'으로 따로 모은다
+RAW_FISH = frozenset("넙치 볼락 돔 농어 숭어 방어 민어 전갱이 바리 가자미 쥐치 연어 고등어 노래미 전어 병어 오징어 갑오징어 낙지 문어 전복 해삼 개불 우렁쉥이".split())
 SEA_STATE = re.compile(r"(신선|냉동|활) |(건제품)$")
 
 ROLLUP_DAYS = 100  # 집계를 다시 볼 기간(달력 일). 정산 채우기(90일)와 예측 학습 기간을 덮는다
@@ -288,6 +290,11 @@ def sea_mid(lclsf: str) -> str | None:
     return next((name for word, name in SEA if word in lclsf), None)
 
 
+def is_raw_fish(key: str) -> bool:
+    name, _, state = key.removeprefix("g:").partition("·")
+    return state == "활" and name in RAW_FISH
+
+
 def item_key(m: str, s: str, lclsf: str = "") -> tuple[str, str, bool] | None:
     """(키, 보일 이름, 따로 묶는 품목인지). 아니면 품목(중분류) 이름으로 묶는다."""
     if m and sea_mid(lclsf):  # 생물·냉동·건제품은 값이 크게 달라 이름이 같아도 나눈다
@@ -324,6 +331,7 @@ class History:
     cells: dict = field(default_factory=lambda: defaultdict(lambda: defaultdict(lambda: defaultdict(dict))))
     labels: dict[str, tuple[str, bool]] = field(default_factory=dict)
     groups: dict[str, str] = field(default_factory=dict)
+    kinds: dict = field(default_factory=lambda: defaultdict(lambda: defaultdict(int)))  # 횟감 키 → 소분류 이름 → 행 수
     days: list[str] = field(default_factory=list)
     cover: dict[tuple[str, str], float] = field(default_factory=dict)  # (날짜, 출처) → 평소 대비 모인 비율
     srcs: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))  # 날짜 → 자료가 있는 출처
@@ -392,6 +400,8 @@ def load_history(conn: sqlite3.Connection, start: str, end: str) -> History:
         key, label, watch = k
         h.labels[key] = (label, watch)
         h.groups.setdefault(key, r["lclsf_nm"])
+        if is_raw_fish(key):
+            h.kinds[key][r["sclsf_nm"] or ""] += r["n"]
         cell = h.cells[key][r["basis"]][r["trd_date"]].setdefault(r["src"], [0.0, 0.0, 0])
         cell[0] += r["amount"]
         cell[1] += r["base"]
@@ -523,6 +533,8 @@ def snapshot(conn: sqlite3.Connection, now: int, keep: dict | None = None) -> di
         key, label, watch = k
         labels[key] = (label, watch)
         lclsf.setdefault(key, p.l)
+        if is_raw_fish(key):
+            h.kinds[key][p.s] += 1
         live_by[key][p.basis].append(p)
 
     def build(key: str) -> dict:
@@ -586,7 +598,12 @@ def snapshot(conn: sqlite3.Connection, now: int, keep: dict | None = None) -> di
             change = round(today_d["price"] / usual["price"] - 1, 4)
         level = classify(today_d["n"] if today_d else 0, change, sigma, today_d is not None, usual is not None)
         field, mid = place(lclsf.get(key) or "")
-        return {"key": key, "label": label, "watch": watch, "group": lclsf.get(key) or "", "field": field, "mid": mid, "basis": basis,
+        if is_raw_fish(key):
+            mid = "횟감"
+        extra = {}
+        if is_raw_fish(key):  # 돔 안의 참돔·감성돔처럼 한 줄에 섞인 종류. 많은 순
+            extra["kinds"] = [s for s, _ in sorted(h.kinds[key].items(), key=lambda kv: (-kv[1], kv[0])) if s][:8]
+        return extra | {"key": key, "label": label, "watch": watch, "group": lclsf.get(key) or "", "field": field, "mid": mid, "basis": basis,
                 "volume": volume(h, per_day, cur, today_d["base"], done) if today_d else None,
                 "today": today_d, "usual": usual, "change": change, "sigma": _r(sigma, 4), "level": level,
                 "series": series, "flow": flow, "markets": markets, "origins": origins, "check": check}
