@@ -88,6 +88,40 @@ def test_settle_trusts_total_weight_over_pack_weight(conn):
     assert got["배추"] == pytest.approx((8000, 100)) and got["봄배추"] == pytest.approx((900, 1000))
 
 
+def test_total_weight_is_kg_even_when_pack_is_in_grams(conn):
+    db.insert_settlements(conn, [st(0, "2026-12-15", avg=10400, unit_qty="100", tot=104000) | {"unit_nm": "g", "unit_tot_qty": "1"}], NOW)
+    rollup(conn, NOW)
+    r = conn.execute("SELECT * FROM daily_items").fetchone()
+    assert (r["basis"], r["amount"] / r["base"]) == ("kg", 104000)
+
+
+def test_rows_sold_by_head_do_not_enter_kg_average(conn):
+    head = rt(1, m="방어", s="부시리", price=200000, unit_qty="1") | {"pkg_nm": "미(마리)"}
+    heavy = rt(2, m="방어", s="부시리", price=60000, unit_qty="3") | {"pkg_nm": "미(마리)"}  # 무게가 제대로 적힌 줄은 kg으로 센다
+    db.insert_trades(conn, [head, heavy], NOW, "initial")
+    rollup(conn, NOW)
+    got = {r["basis"]: r["amount"] / r["base"] for r in conn.execute("SELECT * FROM daily_items")}
+    assert got == {"마리": 200000, "kg": 20000}
+
+
+def test_wet_seaweed_labelled_dry_goes_to_fresh(conn):
+    dry = {"gds_lclsf_nm": "건제품"}
+    db.insert_trades(conn, [rt(1, m="미역", s="미역", price=7000, unit_qty="4") | dry, rt(2, m="미역", s="미역", price=15000, unit_qty="1") | dry], NOW, "initial")
+    rollup(conn, NOW)
+    got = {r["lclsf_nm"]: r["amount"] / r["base"] for r in conn.execute("SELECT * FROM daily_items")}
+    assert got == {"신선 해조류": 1750, "건제품": 15000}
+
+
+def test_thin_days_are_checked_against_other_days(conn):
+    days = [shift_day(TODAY, -k) for k in range(2, 8)]
+    db.insert_trades(conn, [rt(i, day=d) for i, d in enumerate(days)], NOW, "initial")
+    rollup(conn, NOW)
+    db.insert_trades(conn, [rt(50, day="2026-12-15"), rt(51, day="2026-12-15", price=90000)], NOW, "initial")  # 하나는 평소의 10배
+    rollup(conn, NOW)
+    r = conn.execute("SELECT * FROM daily_items WHERE trd_date = '2026-12-15'").fetchone()
+    assert (r["n"], r["amount"] / r["base"]) == (1, 900)
+
+
 def test_new_reading_method_redoes_settle_days_in_parts(conn, monkeypatch):
     days = [shift_day(TODAY, -k) for k in range(1, 6)]
     for i, d in enumerate(days):

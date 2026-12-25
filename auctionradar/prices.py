@@ -74,7 +74,7 @@ SEA = (("내수면", "민물고기"), ("해면어류", "생선"), ("해면패류
 RAW_FISH = frozenset("넙치 볼락 돔 농어 숭어 방어 민어 전갱이 바리 가자미 쥐치 연어 고등어 노래미 전어 병어 오징어 갑오징어 낙지 문어 전복 해삼 개불 우렁쉥이".split())
 SEA_STATE = re.compile(r"(신선|냉동|활) |(건제품)$")
 
-ROLLUP_VERSION = "2"  # 정산 행을 읽는 방법을 바꾸면 올린다. 지난 날을 다시 모은다
+ROLLUP_VERSION = "3"  # 원본 행을 읽는 방법을 바꾸면 올린다. 지난 날을 다시 모은다
 REDO_MAX = 40  # 한 번에 다시 모을 (날, 출처) 수
 ROLLUP_DAYS = 100  # 집계를 다시 볼 기간(달력 일). 정산 채우기(90일)와 예측 학습 기간을 덮는다
 SNAPSHOT_DAYS = 60  # 시세 화면이 읽는 지난 날(달력 일). 차트 28거래일 + 평소 7거래일을 넉넉히 덮는다
@@ -89,6 +89,12 @@ DAY_DONE_HOUR = 12  # 거래일 물량은 그날 이 시각이 지나야 다 모
 SPIKE_Z = 2.0  # 평소 흔들림(σ)의 2배를 넘으면 급등·급락 (σ를 모르면 %만 본다)
 MIN_SIGMA_DIFFS = 5  # σ를 낼 최소 날짜 간 변화 수
 OUTLIER = 5.0
+REF_ROWS = 20  # 하루 거래가 이보다 적은 품목은 앞뒤 날들의 값과 견줘 튀는 줄을 가린다
+REF_DAYS = 45
+REF_MIN = 5
+PER_HEAD = "마리"  # 포장 이름이 '미(마리)'이고 무게가 1kg이면 한 마리 값이다
+WET_SEAWEED = ("미역", "파래", "다시마")
+DRY_MIN = 5000.0  # 원/kg. 마른미역은 1만 원이 넘는데, '건제품'으로 적힌 줄에 생미역 값(1천~4천 원)이 섞여 온다
 FLOW_BUCKET_S = 900  # 오늘 흐름: 15분 단위
 TOP_MARKETS = 8
 TOP_ORIGINS = 10  # 물량이 많은 산지 수. 나머지는 한 줄로 합친다
@@ -191,16 +197,28 @@ def by_origin(pts: list[Point], total: float) -> list[dict]:
     return [{"name": name, "p": _r(_wavg(a, b)), "n": n, "share": round(b / total, 4) if total else None} for name, (a, b, n) in rows]
 
 
+def pack_of(r: sqlite3.Row) -> tuple[str, float] | None:
+    """(기준 단위, 포장 하나의 양). 마리로 판 줄은 무게 칸에 1kg이라고만 적혀 와 '마리'로 따로 센다."""
+    pk = _pack(r["unit_nm"], r["unit_qty"])
+    return (PER_HEAD, 1.0) if pk == ("kg", 1.0) and PER_HEAD in (r["pkg_nm"] or "") else pk
+
+
+def group_of(l: str, m: str, basis: str, unit: float) -> str:
+    """대분류. 값이 생것과 같은 '건제품' 해조류는 생것으로 본다."""
+    return "신선 해조류" if l == "건제품" and m in WET_SEAWEED and basis == "kg" and unit < DRY_MIN else l
+
+
 def trade_point(r: sqlite3.Row) -> Point | None:
     price = r["price"]
     if not price or price <= 0:
         return None
-    pk = _pack(r["unit_nm"], r["unit_qty"])
+    pk = pack_of(r)
     if pk is None:
         return None
     basis, per = pk
     q = r["qty"] if r["qty"] and r["qty"] > 0 else 1.0
-    return Point(r["lclsf_nm"] or "", r["mclsf_nm"] or "", r["sclsf_nm"] or "", basis, price / per, price * q, per * q,
+    m = r["mclsf_nm"] or ""
+    return Point(group_of(r["lclsf_nm"] or "", m, basis, price / per), m, r["sclsf_nm"] or "", basis, price / per, price * q, per * q,
                  r["market_nm"] or "", r["scsbd_at"], origin_of(r["origin_nm"]))
 
 
@@ -208,30 +226,47 @@ def settle_point(r: sqlite3.Row) -> Point | None:
     avg = r["avgprc"]
     if not avg or avg <= 0:
         return None
-    pk = _pack(r["unit_nm"], r["unit_qty"])
+    pk = pack_of(r)
     if pk is None:
         return None
     basis, per = pk
     tot, qty = r["totprc"], r["unit_tot_qty"]
     if tot and tot > 0 and qty and qty > 0:  # 총물량이 함께 온다. 포장 무게는 잘못 적힌 줄이 섞여 있어(부추·만감 등) 이쪽을 믿는다
-        base = qty * per / r["unit_qty"]
-        return Point(r["lclsf_nm"] or "", r["mclsf_nm"] or "", r["sclsf_nm"] or "", basis, tot / base, tot, base)
-    pkgs = tot / avg if tot and tot > 0 else 1.0
-    return Point(r["lclsf_nm"] or "", r["mclsf_nm"] or "", r["sclsf_nm"] or "", basis, avg / per, avg * pkgs, per * pkgs)
+        unit, amount, base = tot / qty, tot, qty  # 단위가 g인 줄도 총물량은 kg으로 온다
+    else:
+        pkgs = tot / avg if tot and tot > 0 else 1.0
+        unit, amount, base = avg / per, avg * pkgs, per * pkgs
+    m = r["mclsf_nm"] or ""
+    return Point(group_of(r["lclsf_nm"] or "", m, basis, unit), m, r["sclsf_nm"] or "", basis, unit, amount, base)
 
 
-def drop_outliers(points: list[Point]) -> tuple[list[Point], int]:
-    """같은 (품목·품종·단위)에서 단가 중앙값의 5배 초과·1/5 미만을 뺀다. 5행 미만이면 그대로 둔다."""
+def reference(conn: sqlite3.Connection, day: str) -> dict[tuple, float]:
+    """(대분류·품목·품종·단위) → 그날 앞뒤 REF_DAYS일의 하루 값 중앙값. 거래가 적은 날의 튀는 줄을 가리는 데 쓴다."""
+    acc: dict[tuple, list[float]] = defaultdict(list)
+    for l, m, s, b, v in conn.execute("SELECT lclsf_nm, mclsf_nm, sclsf_nm, basis, amount / base FROM daily_items WHERE trd_date BETWEEN ? AND ? AND trd_date <> ? AND base > 0",
+                                      (shift_day(day, -REF_DAYS), shift_day(day, REF_DAYS), day)):
+        acc[(l, m, s, b)].append(v)
+    return {k: median(v) for k, v in acc.items() if len(v) >= REF_MIN}
+
+
+def drop_outliers(points: list[Point], ref: dict[tuple, float] | None = None) -> tuple[list[Point], int]:
+    """같은 (품목·품종·단위)에서 단가 중앙값의 5배 초과·1/5 미만을 뺀다.
+
+    거래가 적으면(REF_ROWS행 미만) 그날 중앙값도 믿기 어려워, 앞뒤 날들의 값(ref)이 있으면 그것과 견준다.
+    견줄 값이 없고 5행 미만이면 그대로 둔다.
+    """
     groups: dict[tuple, list[Point]] = defaultdict(list)
     for p in points:
         groups[(p.l, p.m, p.s, p.basis)].append(p)
     kept: list[Point] = []
     dropped = 0
-    for g in groups.values():
-        if len(g) < 5:
-            kept.extend(g)
-            continue
-        med = median(p.unit for p in g)
+    for k, g in groups.items():
+        med = (ref or {}).get(k) if len(g) < REF_ROWS else None
+        if med is None:
+            if len(g) < 5:
+                kept.extend(g)
+                continue
+            med = median(p.unit for p in g)
         for p in g:
             if med / OUTLIER <= p.unit <= med * OUTLIER:
                 kept.append(p)
@@ -241,9 +276,9 @@ def drop_outliers(points: list[Point]) -> tuple[list[Point], int]:
 
 
 # ---- 지난 날 집계 -----------------------------------------------------------
-TRADE_SQL = ("SELECT lclsf_nm, mclsf_nm, sclsf_nm, market_nm, origin_nm, scsbd_at, price, qty, unit_qty, unit_nm "
+TRADE_SQL = ("SELECT lclsf_nm, mclsf_nm, sclsf_nm, market_nm, origin_nm, scsbd_at, price, qty, unit_qty, unit_nm, pkg_nm "
              "FROM trades WHERE trd_date = ?")
-SETTLE_SQL = "SELECT lclsf_nm, mclsf_nm, sclsf_nm, totprc, avgprc, unit_qty, unit_nm, unit_tot_qty FROM settlements WHERE trd_date = ?"
+SETTLE_SQL = "SELECT lclsf_nm, mclsf_nm, sclsf_nm, totprc, avgprc, unit_qty, unit_nm, unit_tot_qty, pkg_nm FROM settlements WHERE trd_date = ?"
 
 
 def _rollup_day(conn: sqlite3.Connection, day: str, src: str) -> int:
@@ -251,7 +286,7 @@ def _rollup_day(conn: sqlite3.Connection, day: str, src: str) -> int:
         pts = [p for r in conn.execute(TRADE_SQL, (day,)) if (p := trade_point(r))]
     else:
         pts = [p for r in conn.execute(SETTLE_SQL, (day,)) if (p := settle_point(r))]
-    kept, _ = drop_outliers(pts)
+    kept, _ = drop_outliers(pts, reference(conn, day))
     acc: dict[tuple, list[float]] = defaultdict(lambda: [0.0, 0.0, 0])
     for p in kept:
         a = acc[(p.l, p.m, p.s, p.basis)]
@@ -271,7 +306,8 @@ def rollup(conn: sqlite3.Connection, now: float) -> str:
     """원본 행 수가 바뀐 날만 다시 모은다. 원본이 보관 기간으로 지워진 날의 집계는 그대로 둔다."""
     start = shift_day(kst_day(now), -ROLLUP_DAYS)
     if get_meta(conn, "rollup_version") != ROLLUP_VERSION:
-        conn.execute("DELETE FROM rollup_state WHERE src = 'settle'")
+        conn.execute("DELETE FROM rollup_state")
+        conn.execute("DELETE FROM daily_items WHERE src = 'settle' AND base > 0 AND amount / base > 1000000")  # 2판이 g 단위 꽃을 1,000배로 낸 줄. 곧 다시 모은다
         set_meta(conn, "rollup_version", ROLLUP_VERSION)
     done = {(r[0], r[1]): r[2] for r in conn.execute("SELECT trd_date, src, src_rows FROM rollup_state WHERE trd_date >= ?", (start,))}
     redo = []
@@ -516,7 +552,7 @@ def snapshot(conn: sqlite3.Connection, now: int, keep: dict | None = None) -> di
     anchor = cur or today
 
     # 오늘(고른 거래일) 낙찰 원본
-    live, dropped = drop_outliers([p for r in conn.execute(TRADE_SQL, (cur,)) if (p := trade_point(r))]) if cur else ([], 0)
+    live, dropped = drop_outliers([p for r in conn.execute(TRADE_SQL, (cur,)) if (p := trade_point(r))], reference(conn, cur)) if cur else ([], 0)
     day_rows = dict(counts).get(cur, 0) if cur else 0
     ats = [p.at for p in live if p.at]
 

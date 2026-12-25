@@ -18,7 +18,7 @@ from .prices import _r, basis_of, item_key, place
 from .timeutil import kst_day, shift_day
 
 META = "units"
-VERSION = 2  # 세는 방법을 바꾸면 올린다. 다르면 그날 안이라도 다시 센다
+VERSION = 3  # 세는 방법을 바꾸면 올린다. 다르면 그날 안이라도 다시 센다
 TRADE_DAYS = 7
 SETTLE_DAYS = 3
 TOP_PACKS = 8
@@ -44,11 +44,10 @@ def sea(conn: sqlite3.Connection, today: str) -> list[dict]:
         k = item_key(m or "", s or "", l or "")
         if not k:
             continue
-        b = basis_of(unit)
         c = acc[(k[0], k[1])].setdefault((size, unit, pkg or ""), [0, 0.0, 0.0])
         c[0] += n
         c[1] += won
-        c[2] += tot * (b[1] if b else 1.0)
+        c[2] += tot  # 단위가 g인 줄도 총물량은 kg으로 온다
     out = []
     for (_, label), by in acc.items():
         out.append({"label": label, "n": sum(c[0] for c in by.values()), "p": _r(sum(c[1] for c in by.values()) / sum(c[2] for c in by.values())),
