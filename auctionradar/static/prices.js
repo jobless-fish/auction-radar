@@ -14,12 +14,14 @@
   const HINT = {
     veg: "오늘 낙찰 평균을 평소(직전 7거래일 하루 값의 중앙값)와 견줍니다. 표 머리를 누르면 종류별, 변화, 낙찰 순으로 바뀝니다.",
     fruit: "오늘 낙찰 평균을 평소(직전 7거래일 하루 값의 중앙값)와 견줍니다. 표 머리를 누르면 종류별, 변화, 낙찰 순으로 바뀝니다.",
-    etc: "식량작물·특용작물은 하루 한 번 조사한 값(실시간 아님)이라, 평소 칸에 1주 전 값을 둡니다.",
+    etc: "경매 값은 들어오는 대로 바뀝니다. 조사가격은 하루 한 번 바뀌어, 평소 칸에 1주 전 값을 둡니다.",
     meat: "소·돼지가 한 마리씩 낙찰될 때마다 들어옵니다. 값은 삼겹살 같은 부위가 아니라 지육(손질해 통째로 매단 고기) 1kg 값입니다.",
-    fish: "경매가 아니라 하루 한 번 조사한 평균값입니다(실시간 아님). 자료에 함께 오는 1주 전 값과 견줍니다.",
+    fish: "도매시장 경매 값은 들어오는 대로 바뀝니다. 이름 뒤 괄호는 자료에 적힌 상태(신선·냉동·활·건제품)입니다. 조사가격은 하루 한 번 바뀝니다.",
   };
   const GROUPS = [["veg", "채소"], ["fish", "수산물"], ["fruit", "과일"], ["meat", "육류"], ["etc", "곡물·그 밖"]];
-  const MIDS = ["잎채소", "뿌리채소", "양념채소", "열매채소", "서양채소", "버섯", "감자·고구마", "산나물", "나무 과일", "열매 과일", "밤·견과"]; // 첫 화면과 같은 순서
+  const MIDS = ["잎채소", "뿌리채소", "양념채소", "열매채소", "서양채소", "버섯", "감자·고구마", "산나물", "나무 과일", "열매 과일", "밤·견과",
+    "생선", "오징어·낙지", "조개·전복", "게·새우", "멍게·해삼", "해조류", "김·미역·건어물", "어묵·젓갈", "민물고기",
+    "곡물·콩", "깨·땅콩", "약초·인삼", "가공식품"]; // 첫 화면과 같은 순서
   let group = "veg";
   let sortBy = "mid"; // mid: 종류별로 묶고 거래 많은 순, change: 비싸진 순, n: 낙찰 많은 순
   let query = "";
@@ -35,8 +37,9 @@
     if (d.food.fish.items.includes(item)) return "fish";
     return foodItems(d).includes(item) ? "meat" : item.field;
   }
-  const midRank = (i) => (isSurvey(i) ? 200 : MIDS.includes(i.mid) ? MIDS.indexOf(i.mid) : 100);
-  const midName = (i) => (isSurvey(i) ? `${i.field === "etc" ? i.mid : "경매에 없는 품목"} · 하루 한 번 조사 (평소 칸은 1주 전 값)` : i.mid);
+  const midRank = (i) => (isSurvey(i) ? 200 : !i.today ? 300 : MIDS.includes(i.mid) ? MIDS.indexOf(i.mid) : 100);
+  const midName = (i) => (isSurvey(i) ? `${i.field === "etc" ? i.mid : i.field ? "경매에 없는 품목" : "조사가격"} · 하루 한 번 조사 (평소 칸은 1주 전 값)`
+    : i.today ? i.mid : "이날 낙찰이 없는 품목 (평소 값만)");
   const plain = (s) => s.toLowerCase().replace(/\s/g, "");
   const dayOf = (d, item) => (item.kind === "auction" ? d.food.meat.day : d.day);
 
@@ -146,8 +149,8 @@
   // [[묶음 이름(없으면 ""), 품목들]]
   function visible(d) {
     if (query) return GROUPS.map(([key, name]) => [name, allItems(d).filter((i) => groupOf(d, i) === key && plain(i.label).includes(plain(query)))]);
-    if (group === "veg" || group === "fruit" || group === "etc") return farmParts(farmItems(d).filter((i) => i.field === group));
-    return [["", foodRows(d)]];
+    if (group === "meat") return [["", d.food.meat.items.filter((i) => i.today || i.usual).concat(d.food.meat.survey.items)]]; // 등급 순서 그대로
+    return farmParts(farmItems(d).filter((i) => i.field === group).concat(group === "fish" ? d.food.fish.items : []));
   }
   function farmParts(items) {
     const cnt = (i) => (i.today && !isSurvey(i) ? i.today.n : 0);
@@ -157,18 +160,13 @@
       return [["", items.filter(ok).sort((a, b) => b.change - a.change).concat(items.filter((i) => !ok(i)))]];
     }
     const by = new Map();
-    for (const i of items.slice().sort((a, b) => midRank(a) - midRank(b) || (a.mid < b.mid ? -1 : a.mid > b.mid ? 1 : 0) || cnt(b) - cnt(a))) {
+    for (const i of items.slice().sort((a, b) => midRank(a) - midRank(b) || (midName(a) < midName(b) ? -1 : midName(a) > midName(b) ? 1 : 0) || cnt(b) - cnt(a))) {
       const k = midName(i);
       if (!by.has(k)) by.set(k, []);
       by.get(k).push(i);
     }
     return [...by];
   }
-  function foodRows(d) {
-    if (group === "meat") return d.food.meat.items.filter((i) => i.today || i.usual).concat(d.food.meat.survey.items);  // 등급 순서 그대로
-    return d.food.fish.items;
-  }
-
   function meatWhen(day) {
     if (!day.date) return "아직 받은 낙찰 없음";
     return day.state === "진행 중" ? `진행 중 · 마지막 낙찰 ${hm(day.last_at)}` : `${day.state} · ${hm(day.first_at)}~${hm(day.last_at)}`;
@@ -177,9 +175,10 @@
     if (group === "fish") {
       const f = d.food.fish;
       const names = (a) => (a.length ? `${a.slice(0, 4).join(", ")}${a.length > 4 ? ` 외 ${a.length - 4}` : ""}` : "없음");
+      const live = d.items.filter((i) => i.field === "fish" && i.today);
       return [
-        kpi("조사일", f.day ? md(f.day) : "-", f.day ? `(${wd(f.day)})` : "", "하루 한 번 조사 · 실시간 아님"),
-        kpi("수산물", n(f.items.length), "품목", "품종·등급까지 나눈 수"),
+        kpi("도매시장 낙찰", n(live.reduce((a, i) => a + i.today.n, 0)), "건", d.day.date ? `${md(d.day.date)} (${wd(d.day.date)}) · ${n(live.length)}품목` : "아직 받은 낙찰 없음"),
+        kpi("조사가격", n(f.items.length), "품목", f.day ? `조사일 ${md(f.day)} · 하루 한 번` : "아직 받은 조사 없음"),
         kpi("1주 전보다 오름", n(f.up.length), "품목", names(f.up)),
         kpi("1주 전보다 내림", n(f.down.length), "품목", names(f.down)),
         kpi("1주 전과 비슷", n(f.items.filter((i) => i.level === "flat").length), "품목", `±${d.method.move * 100}% 안에서 움직임`),
@@ -225,11 +224,10 @@
     const tbl = $("tbl-prices");
     hideTip(); // 새로 그리면 말풍선의 주인이 사라진다
     tbl.replaceChildren();
-    const fish = group === "fish" && !query;
-    const farm = !query && (group === "veg" || group === "fruit" || group === "etc");
-    const COLS = fish ? 6 : 7;
+    const farm = !query && group !== "meat";
+    const COLS = 7;
     $("t-hint").textContent = query ? "이름에 이 글자가 들어간 품목을 모든 묶음에서 찾습니다. 조사한 품목의 평소 칸은 1주 전 값입니다." : HINT[group];
-    const heads = fish ? [["품목"], ["조사 값", "num"], ["1주 전", "num hide-xs"], ["변화", "num"], ["1달 전보다", "num hide-sm"], ["판정"]] : [["품목", "", farm && "mid"], ["오늘 평균", "num"], ["평소", "num hide-xs"], ["변화", "num", farm && "change"], ["추이", "hide-sm"],
+    const heads = [["품목", "", farm && "mid"], ["오늘 평균", "num"], ["평소", "num hide-xs"], ["변화", "num", farm && "change"], ["추이", "hide-sm"],
       [group === "meat" && !query ? "마리" : "낙찰", "num hide-sm", farm && "n"], ["판정"]];
     const thead = el("thead");
     const htr = el("tr");
@@ -277,11 +275,9 @@
       const name = el("span", "item", it.label);
       name.append(el("small", "unit", isSurvey(it) ? `${per(it.basis)} · ${it.se}` : per(it.basis)));
       const td = (child, cls) => { const c = el("td", cls || ""); if (child instanceof Node) c.append(child); else c.textContent = child; return c; };
-      const month = isSurvey(it) && it.ago.mm1 ? it.today.price / it.ago.mm1 - 1 : null;
       if (isSurvey(it)) {
         tr.append(td(name), td(won(it.today.price), "num"), td(won(it.ago.ww1), "num muted hide-xs"), td(changeEl(it.change, d.method.move), "num"));
-        if (fish) tr.append(td(changeEl(month, d.method.move), "num hide-sm"));
-        else tr.append(td("", "hide-sm"), td("-", "num hide-sm"));
+        tr.append(td("", "hide-sm"), td("-", "num hide-sm"));
         tr.append(td(badge(it, d.method)));
       } else tr.append(
         td(name),

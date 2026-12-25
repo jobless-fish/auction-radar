@@ -62,7 +62,13 @@ MIDS = {
     "과일과채류": ("fruit", "열매 과일", "딸기·토마토"),
 }
 # 동향 그래프에는 넣지 않고 시세 목록에서만 자리를 정해 주는 대분류. 여기에도 없으면 '그 밖'에 대분류 이름 그대로 둔다
-LIST_ONLY = {"산채류": ("veg", "산나물"), "수실류": ("fruit", "밤·견과")}
+LIST_ONLY = {"산채류": ("veg", "산나물"), "수실류": ("fruit", "밤·견과"),
+             "두류": ("etc", "곡물·콩"), "잡곡류": ("etc", "곡물·콩"), "맥류": ("etc", "곡물·콩"), "미곡류": ("etc", "곡물·콩"),
+             "특용작물류": ("etc", "깨·땅콩"), "약용작물류": ("etc", "약초·인삼"), "인삼류": ("etc", "약초·인삼"), "농림가공": ("etc", "가공식품")}
+# 수산물 대분류는 '신선 해면어류'처럼 상태와 갈래가 붙어 온다. 앞에서부터 처음 맞는 갈래를 쓴다
+SEA = (("내수면", "민물고기"), ("해면어류", "생선"), ("해면패류", "조개·전복"), ("해면연체류", "오징어·낙지"), ("해면갑각류", "게·새우"),
+       ("해조류", "해조류"), ("해면", "멍게·해삼"), ("건제품", "김·미역·건어물"), ("수산가공", "어묵·젓갈"))
+SEA_STATE = re.compile(r"(신선|냉동|활) |(건제품)$")
 
 ROLLUP_DAYS = 100  # 집계를 다시 볼 기간(달력 일). 정산 채우기(90일)와 예측 학습 기간을 덮는다
 SNAPSHOT_DAYS = 60  # 시세 화면이 읽는 지난 날(달력 일). 차트 28거래일 + 평소 7거래일을 넉넉히 덮는다
@@ -130,21 +136,32 @@ PROVINCES = {"서울": "서울", "부산": "부산", "대구": "대구", "인천
              "전라남": "전남", "전남": "전남", "경상북": "경북", "경북": "경북", "경상남": "경남", "경남": "경남", "제주": "제주"}
 PROVINCE = re.compile(rf"({'|'.join(PROVINCES)})(특별자치도|특별자치시|특별시|광역시|도|시)?")
 NO_ORIGIN = "산지 모름"
+JEONNAM_GWANGJU = "전남광주통합특별시"
+OLD_JEJU = {"남제주": "서귀포", "북제주": "제주시", "제주": "제주시"}  # 2006년에 합쳐진 군 이름이 아직 들어온다
 
 
 @lru_cache(maxsize=8192)
 def origin_of(raw: str | None) -> str:
     """산지 이름 → '전남 해남'처럼 시·도와 시·군·구까지만. 시·도로 시작하지 않는 이름(수입국 등)은 그대로 둔다."""
     parts = (raw or "").replace(",", " ").split()
-    if not parts:
+    if not parts or not any(ch.isalnum() for ch in "".join(parts)):  # 빈 값과 '-'
         return NO_ORIGIN
+    if parts[0] == JEONNAM_GWANGJU:  # 구는 옛 광주, 시·군은 옛 전남. 예전 이름으로 들어온 줄과 한 곳으로 센다
+        parts = parts[1:]
+        if not parts:
+            return "전남·광주"
+        if parts[0] not in ("광주", "전남"):
+            parts.insert(0, "광주" if parts[0].endswith("구") else "전남")
     m = PROVINCE.fullmatch(parts[0])
     if not m:
         return " ".join(parts)
     town = parts[1] if len(parts) > 1 else ""
     if len(town) > 2 and town[-1] in "시군":  # '해남군'과 '해남'을 한 곳으로 센다
         town = town[:-1]
-    return f"{PROVINCES[m[1]]} {town}".strip()
+    prov = PROVINCES[m[1]]
+    if prov == "제주":
+        town = OLD_JEJU.get(town, town)
+    return prov if town in ("", prov) else f"{prov} {town}"  # '대구 대구' → '대구'
 
 
 def by_origin(pts: list[Point], total: float) -> list[dict]:
@@ -267,8 +284,18 @@ def rollup(conn: sqlite3.Connection, now: float) -> str:
 
 # ---- 품목 묶기 ----------------------------------------------------------------
 @lru_cache(maxsize=8192)
-def item_key(m: str, s: str) -> tuple[str, str, bool] | None:
+def sea_mid(lclsf: str) -> str | None:
+    return next((name for word, name in SEA if word in lclsf), None)
+
+
+def item_key(m: str, s: str, lclsf: str = "") -> tuple[str, str, bool] | None:
     """(키, 보일 이름, 따로 묶는 품목인지). 아니면 품목(중분류) 이름으로 묶는다."""
+    if m and sea_mid(lclsf):  # 생물·냉동·건제품은 값이 크게 달라 이름이 같아도 나눈다
+        st = SEA_STATE.match(lclsf)
+        st = (st[1] or st[2]) if st else ""
+        return f"g:{m}·{st or lclsf}", f"{m}({st})" if st else m, False
+    if m == "기타":  # 대분류마다 있는 이름이라 서로 다른 것이 섞인다
+        return f"g:기타·{lclsf}", f"기타 {lclsf}".strip(), False
     for label, mm, subs in WATCH:
         if m in mm and (not subs or any(x in s for x in subs)):
             return f"w:{label}", label, True
@@ -283,6 +310,8 @@ def item_key(m: str, s: str) -> tuple[str, str, bool] | None:
 
 def place(lclsf: str) -> tuple[str, str]:
     """대분류 → (시세 목록의 묶음, 종류 이름)."""
+    if sea := sea_mid(lclsf):
+        return "fish", sea
     hit = MIDS.get(lclsf) or LIST_ONLY.get(lclsf)
     return (hit[0], hit[1]) if hit else ("etc", lclsf or "분류 없음")
 
@@ -357,7 +386,7 @@ def load_history(conn: sqlite3.Connection, start: str, end: str) -> History:
     for r in conn.execute(
         "SELECT trd_date, src, lclsf_nm, mclsf_nm, sclsf_nm, basis, amount, base, n FROM daily_items "
         "WHERE trd_date >= ? AND trd_date < ?", (start, end)):
-        k = item_key(r["mclsf_nm"], r["sclsf_nm"])
+        k = item_key(r["mclsf_nm"], r["sclsf_nm"], r["lclsf_nm"] or "")
         if not k:
             continue
         key, label, watch = k
@@ -488,7 +517,7 @@ def snapshot(conn: sqlite3.Connection, now: int, keep: dict | None = None) -> di
 
     live_by: dict = defaultdict(lambda: defaultdict(list))
     for p in live:
-        k = item_key(p.m, p.s)
+        k = item_key(p.m, p.s, p.l)
         if not k:
             continue
         key, label, watch = k

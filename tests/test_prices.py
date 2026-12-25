@@ -166,7 +166,16 @@ def test_origin_names_are_grouped_by_town():
     assert prices.origin_of("제주특별자치도 서귀포시") == "제주 서귀포" and prices.origin_of("강원특별자치도 평창군") == "강원 평창"
     assert prices.origin_of("대구광역시 군위군") == "대구 군위" and prices.origin_of("경기도") == "경기" and prices.origin_of("서울 중구") == "서울 중구"
     assert prices.origin_of("미국") == "미국" and prices.origin_of("상주시") == "상주시" and prices.origin_of("부산물 가공") == "부산물 가공"
-    assert prices.origin_of("") == prices.origin_of(None) == prices.NO_ORIGIN
+    assert prices.origin_of("") == prices.origin_of(None) == prices.origin_of("-") == prices.NO_ORIGIN
+
+
+def test_origin_names_seen_in_real_data():
+    big = "전남광주통합특별시"
+    assert {prices.origin_of(x) for x in (f"{big} 영암군", f"{big} 영암군 신북면", f"{big} 영암군 신북면 명동리", "전남 영암군")} == {"전남 영암"}
+    assert {prices.origin_of(x) for x in (f"{big} 광주 남구", f"{big} 남구", "광주광역시 남구")} == {"광주 남구"}
+    assert prices.origin_of(f"{big} 서구 매월동") == "광주 서구" and prices.origin_of(big) == "전남·광주"
+    assert prices.origin_of("제주 남제주군") == "제주 서귀포" and prices.origin_of("제주 제주시") == prices.origin_of("제주 북제주군") == "제주 제주시"
+    assert prices.origin_of("대구 대구") == "대구" and prices.origin_of("제주") == "제주"
 
 
 def test_origins_are_weighted_and_the_rest_is_folded(conn):
@@ -182,7 +191,22 @@ def test_origins_are_weighted_and_the_rest_is_folded(conn):
 
 def test_place_puts_unknown_groups_in_etc():
     assert prices.place("엽경채류") == ("veg", "잎채소") and prices.place("과실류") == ("fruit", "나무 과일")
-    assert prices.place("산채류") == ("veg", "산나물") and prices.place("약용작물류") == ("etc", "약용작물류") and prices.place("") == ("etc", "분류 없음")
+    assert prices.place("산채류") == ("veg", "산나물") and prices.place("관엽식물류") == ("etc", "관엽식물류") and prices.place("") == ("etc", "분류 없음")
+
+
+def test_seafood_is_split_by_state(conn):
+    names = {"신선 해면어류": "생선", "활 내수면어류": "민물고기", "냉동 내수면기타": "민물고기", "활 해면패류": "조개·전복", "신선 해면연체류": "오징어·낙지",
+             "신선 해면갑각류": "게·새우", "신선 해조류": "해조류", "신선 해면기타": "멍게·해삼", "건제품": "김·미역·건어물", "수산가공": "어묵·젓갈"}
+    assert {k: prices.place(k) for k in names} == {k: ("fish", v) for k, v in names.items()}
+    rows = [rt(i, m="오징어", s="오징어", price=p) for i, p in enumerate([5000, 20000, 9000, 3000, 4000])]
+    for r, l in zip(rows, ["냉동 해면연체류", "건제품", "신선 해면연체류", "두류", "과실류"]):
+        r["gds_lclsf_nm"] = l
+    for r in rows[3:]:
+        r["gds_mclsf_nm"] = "기타"
+    db.insert_trades(conn, rows, NOW, "initial")
+    got = {i["label"]: (i["field"], i["mid"], i["today"]["price"]) for i in snapshot(conn, NOW)["items"] if i["today"]}
+    assert got == {"오징어(냉동)": ("fish", "오징어·낙지", 500), "오징어(건제품)": ("fish", "김·미역·건어물", 2000), "오징어(신선)": ("fish", "오징어·낙지", 900),
+                   "기타 두류": ("etc", "곡물·콩", 300), "기타 과실류": ("fruit", "나무 과일", 400)}
 
 
 def test_thin_today_with_usual(conn):
