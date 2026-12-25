@@ -170,6 +170,8 @@ class FakeKat:
             a, b = int(q["startNo"]), int(q["endNo"])
             cut = rows_[a - 1:b][:cap]
             return ekape_xml([{**r, "auctRank": str(a + i)} for i, r in enumerate(cut)])
+        if request.url.path.endswith(("/beefGrade", "/pigJejuGrade", "/getselect0040List")):
+            return ekape_xml([])  # test_quotes.py·test_landing.py에서 따로 흉내 낸다
         if "/service/user/grade/auct/" in request.url.path:
             d = q["startYmd"]
             assert d == q["endYmd"]  # 여러 날을 물으면 합쳐 줄 수 있다

@@ -16,6 +16,7 @@ from statistics import median
 
 from . import db, prices
 from .ekape import EkapeClient
+from .landing import LandingCollector
 from .quotes import QuoteCollector
 from .food import FoodCollector
 from .api import CODE_KINDS, ApiError, KatClient, realtime_params, settle_params
@@ -98,25 +99,28 @@ def make_ekape(key: str, conn: sqlite3.Connection, s: Settings, *, transport=Non
 
 
 
-def make_quotes(key: str, conn: sqlite3.Connection, s: Settings, *, transport=None, now=time.time) -> EkapeClient:
-    """닭·오리·계란과 수입 단가. 경매와 다른 자료라 호출 몫을 따로 센다."""
-    def allow(api: str) -> None:
-        used = db.used_today(conn, "quote", int(now()))
-        if used >= s.quote_daily_budget:
-            raise ApiError("budget", api, f"오늘 {used}회 호출해 예산 {s.quote_daily_budget}회를 다 썼습니다")
+def make_quotes(key: str, conn: sqlite3.Connection, s: Settings, *, transport=None, now=time.time, group: str = "quote") -> EkapeClient:
+    """발표 값과 수입 단가(quote), 산지 위판장(landing). 경매와 다른 자료라 호출 몫을 따로 센다."""
+    budget = s.quote_daily_budget if group == "quote" else s.landing_daily_budget
 
-    return EkapeClient(key, user_agent=s.user_agent, transport=transport, on_call=call_recorder(conn, now), allow=allow, group="quote")
+    def allow(api: str) -> None:
+        used = db.used_today(conn, group, int(now()))
+        if used >= budget:
+            raise ApiError("budget", api, f"오늘 {used}회 호출해 예산 {budget}회를 다 썼습니다")
+
+    return EkapeClient(key, user_agent=s.user_agent, transport=transport, on_call=call_recorder(conn, now), allow=allow, group=group)
 
 
 class Collector:
     def __init__(self, conn: sqlite3.Connection, client: KatClient, settings: Settings, now: Callable[[], float] = time.time,
-                 ekape: EkapeClient | None = None, quotes: EkapeClient | None = None):
+                 ekape: EkapeClient | None = None, quotes: EkapeClient | None = None, landing: EkapeClient | None = None):
         self.conn = conn
         self.client = client
         self.s = settings
         self._now = now
         self.food = FoodCollector(conn, ekape, client, settings, now)
         self.quotes = QuoteCollector(conn, quotes, settings, now) if quotes else None
+        self.landing = LandingCollector(conn, landing, settings, now) if landing else None
 
     # ---- 코드표 -------------------------------------------------------------
     def refresh_codes(self, kinds: tuple[str, ...] = CODE_KINDS) -> dict[str, int]:
@@ -320,5 +324,7 @@ class Collector:
         out["food"] = self.food.purge(today)
         if self.quotes:
             out["quotes"] = self.quotes.purge(today)
+        if self.landing:
+            out["landing"] = self.landing.purge(today)
         self.conn.commit()
         return out

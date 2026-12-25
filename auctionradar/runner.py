@@ -118,6 +118,7 @@ class Runner:
             Job("settle", "정산정보", settings.settle_every_s, self._settle, api="settle"),
             Job("survey", "조사가격", settings.survey_every_s, self._survey, api="survey", solo=True),
             *([Job("quotes", "닭·계란·수입 단가", settings.quote_every_s, self._quotes, api="quote", solo=True)] if collector and collector.quotes else []),
+            *([Job("landing", "산지 위판장", settings.landing_every_s, self._landing, api="landing", solo=True)] if collector and collector.landing else []),
             Job("rollup", "시세 집계", settings.rollup_every_s, self._rollup),
             Job("forecast", "예측·채점", settings.forecast_every_s, self._forecast),
             Job("orders", "가상 식당 체인", settings.orders_every_s, self._orders),
@@ -230,6 +231,9 @@ class Runner:
     def _quotes(self) -> str:
         return self.col.quotes.poll()  # type: ignore[union-attr]
 
+    def _landing(self) -> str:
+        return self.col.landing.poll()  # type: ignore[union-attr]
+
     def _rollup(self) -> str:
         return prices.rollup(self.conn, self._now())
 
@@ -241,7 +245,7 @@ class Runner:
 
     def _purge(self) -> str:
         out = self.col.purge()  # type: ignore[union-attr]
-        names = {"trades": "낙찰", "settlements": "정산", "daily_items": "시세 집계", "forecasts": "예측", "chain": "가상 체인 기록", "calls": "호출 기록", "food": "고기·수산물", "quotes": "닭·계란·수입 단가"}
+        names = {"trades": "낙찰", "settlements": "정산", "daily_items": "시세 집계", "forecasts": "예측", "chain": "가상 체인 기록", "calls": "호출 기록", "food": "고기·수산물", "quotes": "닭·계란·수입 단가", "landing": "산지 위판장"}
         return "지움: " + ", ".join(f"{names.get(k, k)} {v:,}행" for k, v in out.items())
 
     # ---- 돌리기 -----------------------------------------------------------

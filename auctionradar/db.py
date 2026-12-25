@@ -10,7 +10,7 @@ from pathlib import Path
 from .api import ApiError
 from .timeutil import kst_day, parse_kst
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
@@ -369,6 +369,14 @@ CREATE TABLE IF NOT EXISTS quotes (
     PRIMARY KEY (src, type, field, day)
 );
 
+-- 산지 위판장의 활어: 어종·조합마다 하루 합계. landing_days는 그날을 언제 끝까지 받았는지
+CREATE TABLE IF NOT EXISTS landings (
+    day TEXT NOT NULL, fish TEXT NOT NULL, place TEXT NOT NULL,
+    amount REAL NOT NULL, weight REAL NOT NULL, n INTEGER NOT NULL,   -- 원, kg, 건
+    PRIMARY KEY (day, fish, place)
+);
+CREATE TABLE IF NOT EXISTS landing_days (day TEXT PRIMARY KEY, rows INTEGER NOT NULL, fetched_at INTEGER NOT NULL);
+
 -- 도·소매 조사가격(하루 한 번) 가운데 수산물·축산물. 값은 조사 단위(unit_sz × unit) 그대로
 CREATE TABLE IF NOT EXISTS survey_prices (
     exmn_date  TEXT NOT NULL, ctgry_cd TEXT NOT NULL,
@@ -627,8 +635,8 @@ def used_today(conn: sqlite3.Connection, group: str, now: int) -> int:
     """작업 묶음이 오늘 쓴 호출. 소·돼지는 여러 기능을 합쳐 한 몫으로 센다."""
     if group == "meat":
         return conn.execute("SELECT COUNT(*) FROM calls WHERE kst_day = ? AND api LIKE 'meat.%'", (kst_day(now),)).fetchone()[0]
-    if group == "quote":
-        return conn.execute("SELECT COUNT(*) FROM calls WHERE kst_day = ? AND api LIKE 'quote.%'", (kst_day(now),)).fetchone()[0]
+    if group in ("quote", "landing"):
+        return conn.execute("SELECT COUNT(*) FROM calls WHERE kst_day = ? AND api LIKE ?", (kst_day(now), f"{group}.%")).fetchone()[0]
     return calls_today(conn, {"survey": "recent"}.get(group, group), now)
 
 

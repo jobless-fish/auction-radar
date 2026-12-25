@@ -30,6 +30,11 @@ class Feeds:
             return [{"modYmd": ymd(d), "typeName": t, "big": b, "medium": m, "small": "0"} for d in days for t, b, m in (("생체", "1300", "0"), ("위탁생체", "0", "1852"))]
         if name == "egg":
             return [{"modYmd": ymd(d), "typeName": t, "verybig": "4800", "special": p, "big": "4200", "medium": "3600", "small": "3100"} for d in days for t, p in (("산지", "4600"), ("도매", "5000"))]
+        if name == "beefGrade":
+            assert q["startYmd"] == q["endYmd"]  # 여러 날을 물으면 합쳐 줄 수 있다
+            return [{"cutmeatName": c, "hanAvgT": p if d != DAY else "", "hanBoxCnt": "70" if d != DAY else "0"} for d in days for c, p in (("안심", "90000" if old(d) else "99,000"), ("소계", "38000"))]
+        if name == "pigJejuGrade":
+            return [{"gradeName": g, "totPrice": "5500", "totCnt": "100", "publicTotPrice": "5200", "blackTotPrice": "6400", "blackTotCnt": "30"} for d in days for g in ("1+", "E제외", "평균")]
         if name == "duck":
             return [{"modYmd": ymd(d), "typeName": "산지" if q["type"] == "1" else "도체", "price": "2100" if q["type"] == "1" else "3500"} for d in days]
         return []
@@ -74,6 +79,15 @@ def test_prices_by_type_and_against_last_week(conn, settings, clock, feeds):
     assert "q:native" not in got
 
 
+def test_beef_cuts_skip_the_closed_day(conn, settings, clock, feeds):
+    collector(conn, settings, clock, feeds).quotes.poll()
+    got = {i["key"]: i for i in quotes.snapshot(conn, int(clock.t))["items"]}
+    cut = got["q:cut:안심"]
+    assert (cut["label"], cut["date"], cut["today"]["price"], cut["ago"]["ww1"], cut["change"]) == ("한우 안심", shift_day(DAY, -1), 99000, 90000, 0.1)
+    assert "부분육" in cut["part"] and len([k for k in got if k.startswith("q:cut:")]) == 1  # 소계는 부위가 아니다
+    assert (got["q:jeju-black"]["today"]["price"], got["q:jeju"]["today"]["price"]) == (6400, 5200)
+
+
 def test_import_price_is_weighted_and_against_last_month(conn, settings, clock, feeds):
     collector(conn, settings, clock, feeds).quotes.poll()
     it = next(i for i in quotes.snapshot(conn, int(clock.t))["items"] if i["key"] == "q:020442")
@@ -95,11 +109,11 @@ def test_history_is_filled_once(conn, settings, clock, feeds):
     col = collector(conn, settings, clock, feeds)
     col.quotes.poll()
     first = len(feeds.calls)
-    assert first < settings.quote_daily_budget / 2
+    assert first < settings.quote_daily_budget
     clock.t += settings.quote_every_s
     col.quotes.poll()
     again = feeds.calls[first:]
-    assert len([n for n, _ in again if n != "getNitemtradeList"]) == len(quotes.FEEDS)
+    assert len([n for n, _ in again if n != "getNitemtradeList"]) <= len(quotes.FEEDS) + len(quotes.TABLES) * (quotes.TABLE_RECHECK + 2)
     assert all(q["startYmd"] >= ymd(shift_day(DAY, -15)) for n, q in again if n != "getNitemtradeList")
 
 
@@ -109,7 +123,7 @@ def test_one_refused_feed_does_not_stop_the_rest(conn, settings, clock, feeds):
     assert "실패 2번(auth)" in col.quotes.poll()
     keys = {i["key"] for i in quotes.snapshot(conn, int(clock.t))["items"]}
     assert "q:chicken" in keys and "q:egg" not in keys
-    feeds.fail = {"egg", "chickenDomae", "chickenSanji", "nativechichen", "duck", "getNitemtradeList"}
+    feeds.fail = {"egg", "chickenDomae", "chickenSanji", "nativechichen", "duck", "getNitemtradeList", "beefGrade", "pigJejuGrade"}
     clock.t += 86400
     with pytest.raises(ApiError):
         col.quotes.poll()

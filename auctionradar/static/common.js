@@ -272,7 +272,7 @@
   const per = (b) => `원/${b}`;
   const perOf = (item) => (item.cur ? `${item.cur}/${item.basis}` : per(item.basis)); // 수입 단가는 달러다
   const dayText = (item, d) => (item.monthly ? `${d.slice(0, 4)}년 ${Number(d.slice(5, 7))}월` : `${d} (${wd(d)})`);
-  const SRC = { settle: "정산정보", rt: "낙찰 원본 집계", live: "오늘 낙찰(잠정)", meat: "낙찰 집계", official: "평가원 시장 평균", survey: "조사가격", quote: "평가원 발표", trade: "관세청 수출입실적" };
+  const SRC = { settle: "정산정보", rt: "낙찰 원본 집계", live: "오늘 낙찰(잠정)", meat: "낙찰 집계", official: "평가원 시장 평균", survey: "조사가격", quote: "평가원 발표", landing: "수협 위판장", trade: "관세청 수출입실적" };
   function usualLine(f, m, y, v, label) {
     f.s.append(svg("line", { x1: m.l, x2: m.l + f.iw, y1: y(v), y2: y(v), class: "usual" }));
     const t = svg("text", { x: m.l + f.iw + 6, y: y(v) + 4, class: "usual-label" });
@@ -286,7 +286,7 @@
 
   // 하루 평균 추이의 범례
   function trendLegend(item) {
-    if (item.kind === "survey") return [["line-pt", item.monthly ? "한 달 수입 단가" : item.part ? "발표 값" : "조사가격"]];
+    if (item.kind === "survey") return [["line-pt", item.monthly ? "한 달 수입 단가" : item.term || (item.part ? "발표 값" : "조사가격")]];
     const out = [["line-pt", "하루 평균"], ["live", "오늘(잠정)"], ["zone", "평소 계산 구간"], ["usual", "평소"]];
     if (item.series.some((p) => p.cov)) out.splice(1, 0, ["part", "덜 모인 날"]);
     return out;
@@ -331,7 +331,7 @@
     if (live >= 0) f.s.append(svg("circle", { cx: x(live), cy: y(sr[live].p), r: 5, class: "pt live" }));
     hover(f, m, sr.map((_, i) => x(i)), (i) => {
       const p = sr[i];
-      return { x: x(i), y: y(p.p), text: `${dayText(item, p.d)}\n${won(p.p)}${perOf(item)}\n${srcText(p)}${item.kind === "survey" ? "" : ` · ${n(p.n)}${p.src === "settle" ? "행" : "건"}`}` };
+      return { x: x(i), y: y(p.p), text: `${dayText(item, p.d)}\n${won(p.p)}${perOf(item)}\n${srcText(p)}${item.kind === "survey" && p.src !== "landing" ? "" : ` · ${n(p.n)}${p.src === "settle" ? "행" : "건"}`}` };
     });
     box.append(f.s);
   }

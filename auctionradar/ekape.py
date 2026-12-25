@@ -35,6 +35,11 @@ EKAPE_PATHS: dict[str, str] = {
     "native": "/poultry/nativechichen",  # 기관이 적은 철자 그대로다
     "egg": "/poultry/egg",
     "duck": "/poultry/duck",
+    # 축산물 경락가격정보 (15057912). 하루씩 묻는다
+    "beef_cut": "/auct/beefGrade",
+    "jeju_pig": "/auct/pigJejuGrade",
+    # 해양수산부 위판장별 위탁판매 현황 (15056856)
+    "landing": "https://apis.data.go.kr/1192000/select0040List/getselect0040List",
     # 관세청 품목별 국가별 수출입실적 (15100475). 응답 모양이 같아 함께 쓴다
     "trade": "https://apis.data.go.kr/1220000/nitemtrade/getNitemtradeList",
 }

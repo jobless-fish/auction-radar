@@ -15,7 +15,7 @@
     veg: "오늘 낙찰 평균을 평소(직전 7거래일 하루 값의 중앙값)와 견줍니다. 표 머리를 누르면 종류별, 변화, 낙찰 순으로 바뀝니다.",
     fruit: "오늘 낙찰 평균을 평소(직전 7거래일 하루 값의 중앙값)와 견줍니다. 표 머리를 누르면 종류별, 변화, 낙찰 순으로 바뀝니다.",
     etc: "경매 값은 들어오는 대로 바뀝니다. 조사가격은 하루 한 번 바뀌어, 평소 칸에 1주 전 값을 둡니다.",
-    meat: "소·돼지 경매 값은 한 마리씩 낙찰될 때마다 들어오고, 아래 닭·계란·수입 고기는 경매가 아닌 발표 값입니다. 소·돼지 값은 삼겹살 같은 부위가 아니라 지육(손질해 통째로 매단 고기) 1kg 값입니다.",
+    meat: "소·돼지 경매 값은 한 마리씩 낙찰될 때마다 들어오고, 아래 부위별·닭·계란·수입 고기는 하루나 한 달에 한 번 나오는 값입니다. 소·돼지 값은 삼겹살 같은 부위가 아니라 지육(손질해 통째로 매단 고기) 1kg 값입니다.",
     fish: "도매시장 경매 값은 들어오는 대로 바뀝니다. 이름 뒤 괄호는 자료에 적힌 상태(신선·냉동·활·건제품)입니다. 조사가격은 하루 한 번 바뀝니다.",
   };
   const GROUPS = [["veg", "채소"], ["fish", "수산물"], ["fruit", "과일"], ["meat", "육류"], ["etc", "곡물·그 밖"]];
@@ -31,27 +31,28 @@
 
   const isSurvey = (item) => item.kind === "survey";
   const agoOf = (item) => item.ago[item.vs || "ww1"]; // 조사 값은 1주 전과, 한 달에 한 번 나오는 수입 단가는 한 달 전과 견준다
-  const agoName = (item) => (item.vs === "mm1" ? "한 달 전" : "1주 전");
-  const foodItems = (d) => d.food.meat.items.concat(d.food.meat.survey.items, d.food.meat.quotes.items, d.food.fish.items);
+  const agoName = (item) => ({ mm1: "한 달 전", usual: "평소" }[item.vs] || "1주 전");
+  const foodItems = (d) => d.food.meat.items.concat(d.food.meat.survey.items, d.food.meat.quotes.items, d.food.fish.items, d.food.fish.landing.items);
   const farmItems = (d) => d.items.filter((i) => i.today || i.usual).concat(d.food.farm.items);
   const allItems = (d) => farmItems(d).concat(foodItems(d));
   function groupOf(d, item) {
-    if (d.food.fish.items.includes(item)) return "fish";
+    if (d.food.fish.items.includes(item) || d.food.fish.landing.items.includes(item)) return "fish";
     return foodItems(d).includes(item) ? "meat" : item.field;
   }
   const RAW = "횟감";
-  const midRank = (i) => (i.mid === RAW ? -1 : isSurvey(i) ? 200 : !i.today ? 300 : MIDS.includes(i.mid) ? MIDS.indexOf(i.mid) : 100);
-  const midName = (i) => (i.mid === RAW ? "횟감(활어) · 전국 공영도매시장 경매" : isSurvey(i) ? `${i.field === "etc" ? i.mid : i.field ? "경매에 없는 품목" : "조사가격"} · 하루 한 번 조사 (평소 칸은 1주 전 값)`
+  const midRank = (i) => (i.mid === RAW ? -1 : i.part ? -0.5 : isSurvey(i) ? 200 : !i.today ? 300 : MIDS.includes(i.mid) ? MIDS.indexOf(i.mid) : 100);
+  const midName = (i) => (i.mid === RAW ? "횟감(활어) · 전국 공영도매시장 경매" : i.part ? i.part : isSurvey(i) ? `${i.field === "etc" ? i.mid : i.field ? "경매에 없는 품목" : "조사가격"} · 하루 한 번 조사 (평소 칸은 1주 전 값)`
     : i.today ? i.mid : "이날 낙찰이 없는 품목 (평소 값만)");
   // 자료에 적힌 이름과 흔히 부르는 이름. 앞 줄은 같은 품목이라 이름 옆에 보이고, 뒷줄은 찾기에만 쓴다
   const ALSO = { 넙치: "광어", 조피볼락: "우럭", 우렁쉥이: "멍게", 다랑어: "참치", 고막: "꼬막", 아귀: "아구", 쭈꾸미: "주꾸미" };
   const FIND = { 참돔: "도미", 감성돔: "도미", 돌돔: "도미", 전갱이: "아지" };
-  const baseName = (i) => (i.field === "fish" && !isSurvey(i) ? i.label.split("(")[0] : "");
-  const callNames = (i) => `${i.label} ${ALSO[baseName(i)] || ""} ${FIND[baseName(i)] || ""} ${i.mid === RAW ? "횟감" : ""} ${i.monthly ? "수입" : ""} ${i.group === "수입 소고기" ? "쇠고기 수입소고기 수입쇠고기" : ""}`.split(" ").map(plain);
+  const baseName = (i) => (i.field === "fish" && (i.part || !isSurvey(i)) ? i.label.split("(")[0] : "");
+  const callNames = (i) => `${i.label} ${ALSO[baseName(i)] || ""} ${FIND[baseName(i)] || ""} ${i.mid === RAW ? "횟감" : i.field === "fish" && i.part ? "횟감 산지 위판장" : ""} ${i.monthly ? "수입" : ""} ${i.group === "수입 소고기" ? "쇠고기 수입소고기 수입쇠고기" : ""}`.split(" ").map(plain);
   const plain = (s) => s.toLowerCase().replace(/\s/g, "");
   const dayOf = (d, item) => (item.kind === "auction" ? d.food.meat.day : d.day);
 
   function levelTip(item, m) {
+    if (item.level === "thin" && isSurvey(item)) return `이날 판매가 ${m.min_trades}건 미만이라 판정하지 않습니다`;
     if (isSurvey(item)) return item.change === null ? `${agoName(item)} 값이 없어 견주지 않습니다` : `${agoName(item)}보다 ${pct(item.change)} (±${m.move * 100}% 넘으면 상승·하락, ±${m.spike * 100}% 넘으면 급등·급락)`;
     switch (item.level) {
       case "spike_up": case "spike_down":
@@ -158,7 +159,7 @@
   function visible(d) {
     if (query) return GROUPS.map(([key, name]) => [name, allItems(d).filter((i) => groupOf(d, i) === key && callNames(i).concat(plain(i.label)).some((t) => t.includes(plain(query))))]);
     if (group === "meat") return [["", d.food.meat.items.filter((i) => i.today || i.usual).concat(d.food.meat.quotes.items, d.food.meat.survey.items)]]; // 등급 순서 그대로
-    return farmParts(farmItems(d).filter((i) => i.field === group).concat(group === "fish" ? d.food.fish.items : []));
+    return farmParts(farmItems(d).filter((i) => i.field === group).concat(group === "fish" ? d.food.fish.items.concat(d.food.fish.landing.items) : []));
   }
   function farmParts(items) {
     const cnt = (i) => (i.today && !isSurvey(i) ? i.today.n : 0);
@@ -281,11 +282,11 @@
       tr.tabIndex = 0;
       tr.setAttribute("aria-selected", it.key === selected ? "true" : "false");
       const name = el("span", "item", it.label);
-      name.append(el("small", "unit", isSurvey(it) ? `${perOf(it)} · ${it.se}` : `${ALSO[baseName(it)] ? `${ALSO[baseName(it)]} · ` : ""}${per(it.basis)}`));
+      name.append(el("small", "unit", isSurvey(it) ? `${ALSO[baseName(it)] ? `${ALSO[baseName(it)]} · ` : ""}${perOf(it)} · ${it.se}` : `${ALSO[baseName(it)] ? `${ALSO[baseName(it)]} · ` : ""}${per(it.basis)}`));
       const td = (child, cls) => { const c = el("td", cls || ""); if (child instanceof Node) c.append(child); else c.textContent = child; return c; };
       if (isSurvey(it)) {
         tr.append(td(name), td(won(it.today.price), "num"), td(won(agoOf(it)), "num muted hide-xs"), td(changeEl(it.change, d.method.move), "num"));
-        tr.append(td(it.part ? spark(it) : "", "hide-sm"), td("-", "num hide-sm"));
+        tr.append(td(it.part ? spark(it) : "", "hide-sm"), td(it.kg ? n(it.today.n) : "-", "num hide-sm"));
         tr.append(td(badge(it, d.method)));
       } else tr.append(
         td(name),
@@ -339,30 +340,31 @@
     const a = it.ago;
     const unit = perOf(it);
     const how = it.monthly ? "수입 신고 금액을 무게로 나눈 값입니다. 관세·운송·유통 비용이 붙기 전이라 식당이 사는 값보다 낮습니다"
-      : it.part ? "축산물품질평가원이 하루 한 번 발표하는 값이고 경매가 아닙니다" : "하루 한 번 조사한 평균이고 실시간 경매가 아닙니다";
+      : it.how ? it.how : it.part ? "축산물품질평가원이 하루 한 번 발표하는 값이고 경매가 아닙니다" : "하루 한 번 조사한 평균이고 실시간 경매가 아닙니다";
     $("d-title").textContent = it.label;
     $("d-level").replaceChildren(badge(it, d.method));
-    $("d-sub").textContent = `${it.group} · ${it.se} · ${it.grade ? `${it.grade} · ` : ""}${unit} · ${it.monthly ? dayText(it, it.date) : `${md(it.date)} (${wd(it.date)}) ${it.part ? "발표" : "조사"}`} · ${how}`;
+    $("d-sub").textContent = `${it.group} · ${it.se} · ${it.grade ? `${it.grade} · ` : ""}${unit} · ${it.monthly ? dayText(it, it.date) : `${md(it.date)} (${wd(it.date)}) ${it.how ? "값" : it.part ? "발표" : "조사"}`} · ${how}`;
     const others = it.part && it.others.length;
+    const term = it.term || (it.part ? "발표 값" : "조사 값");
     $("d-nums").replaceChildren(
-      stat(it.monthly ? `${Number(it.date.slice(5, 7))}월 수입 단가` : it.part ? "발표 값" : "조사 값", `${won(p)}${unit}`, it.part ? it.se : `${it.se} 평균`),
+      stat(it.monthly ? `${Number(it.date.slice(5, 7))}월 수입 단가` : term, `${won(p)}${unit}`, it.kg ? `판매 ${n(it.today.n)}건 · ${amount(it.kg, "kg")}` : it.part ? it.se : `${it.se} 평균`),
       stat(agoName(it), won(agoOf(it)), agoOf(it) ? unit : "자료 없음"),
       stat(`${agoName(it)} 대비`, changeEl(it.change, d.method.move), "판정의 기준"),
-      it.others.length && !it.part ? stat(it.others[0].se, `${won(it.others[0].price)}${per(it.others[0].basis)}`, "같은 품목의 다른 값") : stat("1년 전", won(a.yy1), a.yy1 ? unit : "자료 없음"),
+      it.others.length && !it.part ? stat(it.others[0].se, `${won(it.others[0].price)}${per(it.others[0].basis)}`, "같은 품목의 다른 값") : it.kg ? stat("1주 전", won(a.ww1), a.ww1 ? unit : "자료 없음") : stat("1년 전", won(a.yy1), a.yy1 ? unit : "자료 없음"),
     );
     $("d-survey-unit").textContent = unit;
-    const when = it.monthly ? [["한 달 전", a.mm1], ["지난해 같은 달", a.yy1]] : [["1일 전", a.dd1], ["1주 전", a.ww1], ["1달 전", a.mm1], ["1년 전", a.yy1]];
+    const when = it.monthly ? [["한 달 전", a.mm1], ["지난해 같은 달", a.yy1]] : it.kg ? [["평소 (최근 7일 가운데 값)", a.usual], ["바로 앞 판매일", a.dd1], ["1주 전", a.ww1], ["4주 전", a.mm1]] : [["1일 전", a.dd1], ["1주 전", a.ww1], ["1달 전", a.mm1], ["1년 전", a.yy1]];
     table($("tbl-survey"), ["견준 때", { t: "그때 값", num: 1 }, { t: "지금은", num: 1 }],
       when.map(([t, v]) => [t, won(v), changeEl(!v ? null : v === agoOf(it) ? it.change : p / v - 1, d.method.move)]));
     $("d-others").hidden = !others;
     if (others) {
-      $("d-others-name").textContent = it.monthly ? "나라별" : it.basis === "kg" ? "파는 곳·크기별" : "크기별";
+      $("d-others-name").textContent = it.by ? it.by : it.monthly ? "나라별" : it.basis === "kg" ? "파는 곳·크기별" : "크기별";
       $("d-others-unit").textContent = unit;
-      table($("tbl-others"), ["구분", { t: "값", num: 1 }, { t: `${agoName(it)}보다`, num: 1 }], it.others.map((o) => [o.se, won(o.price), changeEl(o.change, d.method.move)]));
+      table($("tbl-others"), ["구분", { t: "값", num: 1 }, { t: it.by_vs || `${agoName(it)}보다`, num: 1 }], it.others.map((o) => [o.se, won(o.price), changeEl(o.change, d.method.move)]));
     }
     $("d-survey-note").textContent = it.series.length < 3 ? `값 그래프는 ${it.series.length}일 모였고, 3일이 쌓이면 나타납니다.` : "";
     if (it.series.length >= 3) {
-      $("d-trend-name").textContent = it.monthly ? "달마다 수입 단가" : it.part ? "최근 발표 값" : "최근 조사 값";
+      $("d-trend-name").textContent = it.monthly ? "달마다 수입 단가" : `최근 ${term}`;
       $("d-trend-unit").textContent = unit;
       drawTrend(it);
     }

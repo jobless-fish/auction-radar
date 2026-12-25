@@ -14,6 +14,8 @@
 | [전국 공영도매시장 정산정보](https://www.data.go.kr/data/15141809/openapi.do) | `/B552845/katSale/trades` | 정산이 끝난 품목·등급·크기별 하루 최저·최고·평균가, 총물량·총가격 (도매시장 코드 필수) |
 | [농축수산물 표준코드](https://www.data.go.kr/data/15141818/openapi.do) | `/B552845/katCode/*` | 도매시장·법인·품목·단위·크기·산지·포장·등급 코드표 |
 | [가금산물 일일거래가격](https://www.data.go.kr/data/15073985/openapi.do) | `/grade/poultry/*` | 닭·토종닭·오리·계란의 산지·도매 값 (축산물품질평가원, 하루 한 번 발표) |
+| [축산물경락가격정보](https://www.data.go.kr/data/15057912/openapi.do) | `/grade/auct/beefGrade`, `/pigJejuGrade` | 한우 부위별(부분육)·제주 돼지 하루 평균 (축산물품질평가원) |
+| [위판장별 위탁판매 현황](https://www.data.go.kr/data/15056856/openapi.do) | `/1192000/select0040List` | 수협 위판장의 활어 판매. 회로 먹는 어종만 산지 위판가로 도매가와 나눠 보인다 (해양수산부) |
 | [품목별 국가별 수출입실적](https://www.data.go.kr/data/15100475/openapi.do) | `/1220000/nitemtrade` | 소고기·양고기·염소고기 수입 금액과 무게 (관세청, 한 달에 한 번) |
 
 - 두 경매 API 모두 날짜 하나씩(거래정산일자) 조회합니다. 기간 조회는 없어서, 과거 데이터는 날짜별로 반복해서 받습니다.
