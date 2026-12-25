@@ -139,12 +139,12 @@ def test_survey_compares_with_week_ago_and_prefers_wholesale(fake, conn, small, 
         survey("닭", 6000, ww1=6000, ctgry="500", se="01"),
         survey("배추", 3000, ww1=3000, ctgry="200"),
     ]
-    assert collector(fake, conn, small, clock).food.poll_survey() == "조사일 12-15 · 수산물 5 · 축산물 1"
+    assert collector(fake, conn, small, clock).food.poll_survey() == "조사일 12-15 · 농산물 1 · 수산물 5 · 축산물 1"
     s = food.snapshot(conn, int(clock.t))
     by = {i["label"].split()[0]: i for i in s["fish"]["items"]}
     assert set(by) == {"굴", "고등어", "전복", "갈치"}
     assert by["굴"]["change"] == 0.314 and by["굴"]["level"] == "spike_up" and by["굴"]["ago"]["yy1"] is None  # 0은 '없음'
-    assert by["고등어"]["basis"] == "10마리" and by["고등어"]["se"] == "중도매" and by["고등어"]["others"] == [{"se": "소매", "price": 900.0, "basis": "마리"}]
+    assert by["고등어"]["basis"] == "10마리" and by["고등어"]["se"] == "중도매" and by["고등어"]["others"] == [{"se": "소매", "price": 900.0, "basis": "마리", "change": 0.0}]
     assert by["전복"]["today"]["price"] == 6000 and by["전복"]["basis"] == "kg"
     assert by["갈치"]["change"] is None and by["갈치"]["level"] == "no_usual"
     assert s["fish"]["day"] == "2026-12-15" and s["fish"]["up"] and s["fish"]["down"]
@@ -325,6 +325,21 @@ def test_same_name_items_carry_size_in_hangul(fake, conn, small, clock):
     fake.recent = [survey("갈치", 29000, ww1=29000, grd="01", grd_nm="大"), survey("갈치", 24000, ww1=24000, grd="02", grd_nm="中")]
     collector(fake, conn, small, clock).food.poll_survey()
     assert sorted(i["label"] for i in food.snapshot(conn, int(clock.t))["fish"]["items"]) == ["갈치 국산(냉장) 대", "갈치 국산(냉장) 중"]
+
+
+def test_farm_survey_joins_auction_items(fake, conn, small, clock):
+    fake.recent = [
+        survey("배추", 3000, ww1=2000, ctgry="200", vrty="봄"), survey("배추", 5000, ww1=5000, ctgry="200", vrty="봄", se="01", unit="포기"),
+        survey("파", 2500, ctgry="200", vrty="대파"), survey("파", 2600, ctgry="200", vrty="쪽파", code="파2"), survey("깐마늘(국산)", 9000, ctgry="200", vrty="깐마늘(국산)"),
+        survey("피망", 7000, ctgry="200", vrty="청"), survey("건고추", 15000, ctgry="200", vrty="화건"),
+        survey("쌀", 60000, ctgry="100", vrty="20kg", size="20"), survey("바나나", 3000, ctgry="400", vrty="수입"),
+    ]
+    collector(fake, conn, small, clock).food.poll_survey()
+    items = [{"key": k, "label": n} for k, n in (("w:배추", "배추"), ("w:대파", "대파"), ("g:쪽파", "쪽파"), ("w:마늘", "마늘"), ("g:피망(단고추)", "피망(단고추)"))]
+    alone = food.attach_survey(items, food.snapshot(conn, int(clock.t))["farm"])
+    assert all(len(i["survey"]) == 1 for i in items)
+    assert items[0]["survey"][0]["rows"] == [{"se": "중도매", "price": 3000.0, "basis": "kg", "change": 0.5}, {"se": "소매", "price": 5000.0, "basis": "포기", "change": 0.0}]
+    assert {(i["name"], i["field"], i["mid"]) for i in alone} == {("건고추", "veg", "채소류"), ("쌀", "etc", "식량작물"), ("바나나", "fruit", "과일류")}
 
 
 def test_stale_survey_is_hidden(fake, conn, small, clock):

@@ -16,6 +16,8 @@ def item(label, change, level="up", watch=True, **kw):
 
 def prices(*items):
     return {"generated_at": 1, "day": {"date": "2026-12-22", "state": "진행 중"}, "items": list(items),
+            "summary": {"items": len(items), "compared": sum(i["change"] is not None for i in items),
+                        "spike_up": [i["label"] for i in items if i["level"] == "spike_up"], "spike_down": [i["label"] for i in items if i["level"] == "spike_down"]},
             "method": {"move": 0.05, "usual_days": 7, "min_usual_days": 3}}
 
 
@@ -48,6 +50,11 @@ def snap(p, o, f=FORECAST, h=OK):
 
 def labels(p, o=None):
     return [i["label"] for i in snap(p, o or orders())["items"]]
+
+
+def test_market_card_counts_every_item_not_only_menu_ones():
+    got = snap(prices(item("상추", 0.3, "spike_up"), item("딸기", 0.5, "spike_up", watch=False), item("부추", -0.3, "spike_down", watch=False)), orders())
+    assert got["glance"][0]["value"] == "급등 2 · 급락 1" and got["glance"][0]["sub"] == "3품목 가운데"
 
 
 def test_pick_leads_with_biggest_rise_then_biggest_move():

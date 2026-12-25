@@ -39,12 +39,16 @@
     <article class="card" id="card-table" data-pane="시세표">
       <header>
         <h2>식자재 시세</h2>
-        <p class="hint" id="t-hint">오늘 낙찰 평균을 평소(직전 7거래일 하루 값의 중앙값)와 견줍니다. 줄을 누르면 자세히 보이고, 관심 품목은 변화나 메뉴 영향 순서로 줄 세울 수 있습니다.</p>
+        <p class="hint" id="t-hint">오늘 낙찰 평균을 평소(직전 7거래일 하루 값의 중앙값)와 견줍니다. 표 머리를 누르면 종류별, 변화, 낙찰 순으로 바뀝니다.</p>
+        <div class="find-row">
         <div class="seg" role="tablist" aria-label="품목 묶음">
-          <button type="button" role="tab" id="seg-watch" data-group="watch" aria-selected="true">채소 <small>관심 품목</small></button>
-          <button type="button" role="tab" id="seg-meat" data-group="meat" aria-selected="false">육류 <small>실시간 경매</small></button>
-          <button type="button" role="tab" id="seg-fish" data-group="fish" aria-selected="false">수산물 <small>하루 한 번 조사</small></button>
-          <button type="button" role="tab" id="seg-other" data-group="other" aria-selected="false">그 밖의 농산물 <small>거래 많은 순</small></button>
+          <button type="button" role="tab" id="seg-veg" data-group="veg" aria-selected="true">채소</button>
+          <button type="button" role="tab" id="seg-fish" data-group="fish" aria-selected="false">수산물</button>
+          <button type="button" role="tab" id="seg-fruit" data-group="fruit" aria-selected="false">과일</button>
+          <button type="button" role="tab" id="seg-meat" data-group="meat" aria-selected="false">육류</button>
+          <button type="button" role="tab" id="seg-etc" data-group="etc" aria-selected="false" hidden>곡물·그 밖</button>
+        </div>
+        <input type="search" id="find" class="find" placeholder="품목 찾기" aria-label="품목 이름으로 찾기" autocomplete="off">
         </div>
       </header>
       <div class="body scroll"><table class="tbl price" id="tbl-prices"></table></div>
@@ -84,6 +88,11 @@
         <details class="as-table"><summary>표로 보기</summary><div><table class="tbl" id="tbl-trend"></table></div></details>
         </section>
 
+        <section id="d-prices" hidden>
+        <h3 class="sub">중도매·소매 조사가격 <small id="d-prices-day"></small></h3>
+        <table class="tbl" id="tbl-prices-survey"></table>
+        </section>
+
         <section id="d-markets">
         <h3 class="sub">시장별 오늘 평균</h3>
         <table class="tbl" id="tbl-markets"></table>
@@ -98,7 +107,7 @@
   <details><summary>자료 출처와 계산 방법</summary><div class="foot-text">
   자료: 공공데이터포털 · 한국농수산식품유통공사 전국 공영도매시장 실시간 경매정보·정산정보, 최근일자 도·소매 가격정보 (이용허락 제한 없음).
   고기 경매: <a href="https://www.data.go.kr/data/15058822/openapi.do" rel="noopener">축산물품질평가원 축산물등급판정정보</a> (공공누리 제1유형, 출처표시).
-  관심 품목 목록과 '가상 식당'은 설명을 위해 만든 가상 설정이고, 가격은 경매 자료에서 계산합니다.
+  '가상 식당'과 메뉴는 설명을 위해 만든 가상 설정이고, 가격은 경매 자료에서 계산합니다.
   <span id="foot-method"></span>
   </div></details>
 </footer>

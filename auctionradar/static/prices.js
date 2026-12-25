@@ -4,7 +4,7 @@
   "use strict";
   const { $, hm, n, el, table, withTip, svg, renderStatus, kpi, showPane, start,
     won, pct, md, wd, changeEl, amount, niceRange, frame, yAxis, noneText, legend, hover,
-    per, srcText, trendLegend, usualLine, trendChart } = window.AR;
+    per, srcText, trendLegend, usualLine, trendChart, hideTip } = window.AR;
 
   const LEVEL = {
     spike_up: ["spike-up", "▲ 급등"], up: ["up", "▲ 상승"], flat: ["flat", "– 보합"], down: ["down", "▼ 하락"],
@@ -12,23 +12,32 @@
   };
   const ORDER_NULL = ["thin", "no_usual", "no_today"];
   const HINT = {
-    watch: "오늘 낙찰 평균을 평소(직전 7거래일 하루 값의 중앙값)와 견줍니다. 줄을 누르면 자세히 보이고, 변화나 메뉴 영향 순서로 줄 세울 수 있습니다.",
-    other: "관심 품목 밖에서 오늘 많이 거래된 농산물입니다. 오늘 낙찰 평균을 평소와 견줍니다.",
+    veg: "오늘 낙찰 평균을 평소(직전 7거래일 하루 값의 중앙값)와 견줍니다. 표 머리를 누르면 종류별, 변화, 낙찰 순으로 바뀝니다.",
+    fruit: "오늘 낙찰 평균을 평소(직전 7거래일 하루 값의 중앙값)와 견줍니다. 표 머리를 누르면 종류별, 변화, 낙찰 순으로 바뀝니다.",
+    etc: "식량작물·특용작물은 하루 한 번 조사한 값(실시간 아님)이라, 평소 칸에 1주 전 값을 둡니다.",
     meat: "소·돼지가 한 마리씩 낙찰될 때마다 들어옵니다. 값은 삼겹살 같은 부위가 아니라 지육(손질해 통째로 매단 고기) 1kg 값입니다.",
     fish: "경매가 아니라 하루 한 번 조사한 평균값입니다(실시간 아님). 자료에 함께 오는 1주 전 값과 견줍니다.",
   };
-  let group = "watch";
-  let sortBy = "change"; // change: 비싸진 순, impact: 가상 메뉴에 돈이 더 드는 순
+  const GROUPS = [["veg", "채소"], ["fish", "수산물"], ["fruit", "과일"], ["meat", "육류"], ["etc", "곡물·그 밖"]];
+  const MIDS = ["잎채소", "뿌리채소", "양념채소", "열매채소", "서양채소", "버섯", "감자·고구마", "산나물", "나무 과일", "열매 과일", "밤·견과"]; // 첫 화면과 같은 순서
+  let group = "veg";
+  let sortBy = "mid"; // mid: 종류별로 묶고 거래 많은 순, change: 비싸진 순, n: 낙찰 많은 순
+  let query = "";
+  let detail = null; // 누른 품목의 세부 {key, generated_at, flow, markets, check, survey} (data/item/*.json)
   let selected = null;
   let data = null;
 
   const isSurvey = (item) => item.kind === "survey";
   const foodItems = (d) => d.food.meat.items.concat(d.food.meat.survey.items, d.food.fish.items);
-  const allItems = (d) => d.items.concat(foodItems(d));
+  const farmItems = (d) => d.items.filter((i) => i.today || i.usual).concat(d.food.farm.items);
+  const allItems = (d) => farmItems(d).concat(foodItems(d));
   function groupOf(d, item) {
     if (d.food.fish.items.includes(item)) return "fish";
-    return foodItems(d).includes(item) ? "meat" : item.watch ? "watch" : "other";
+    return foodItems(d).includes(item) ? "meat" : item.field;
   }
+  const midRank = (i) => (isSurvey(i) ? 200 : MIDS.includes(i.mid) ? MIDS.indexOf(i.mid) : 100);
+  const midName = (i) => (isSurvey(i) ? `${i.field === "etc" ? i.mid : "경매에 없는 품목"} · 하루 한 번 조사 (평소 칸은 1주 전 값)` : i.mid);
+  const plain = (s) => s.toLowerCase().replace(/\s/g, "");
   const dayOf = (d, item) => (item.kind === "auction" ? d.food.meat.day : d.day);
 
   function levelTip(item, m) {
@@ -51,11 +60,11 @@
   }
 
   // ---- 오늘 흐름: 15분 평균(선) + 가운데 50% 범위(띠) + 평소(점선) ---------------
-  function flowChart(box, item, bucketMin) {
+  function flowChart(box, item, bucketMin, note) {
     const m = { l: 52, r: 68, t: 10, b: 22 };
     const f = frame(box, `${item.label} 오늘 경매가 흐름`, m);
     const fl = item.flow;
-    if (!fl.length) { noneText(f, m, "오늘 낙찰 없음"); box.append(f.s); return; }
+    if (!fl.length) { noneText(f, m, note); box.append(f.s); return; }
     const B = bucketMin * 60;
     const t0 = fl[0].t;
     const t1 = fl[fl.length - 1].t + B;
@@ -126,7 +135,6 @@
 
   // ---- 그리기 -----------------------------------------------------------------
   function impactOf(d, it) { return (it.watch && d.impact && d.impact[it.label]) || null; }
-  function won7(d, it) { const m = impactOf(d, it); return m ? m.won7 : 0; }
   function moneyEl(v, quiet) {
     const s = el("span", "chg");
     const dir = v > 0 ? "up" : v < 0 ? "down" : "flat";
@@ -135,14 +143,30 @@
     s.append(a, document.createTextNode(`${v > 0 ? "+" : v < 0 ? "-" : ""}${won(Math.abs(v))}원`));
     return s;
   }
+  // [[묶음 이름(없으면 ""), 품목들]]
   function visible(d) {
+    if (query) return GROUPS.map(([key, name]) => [name, allItems(d).filter((i) => groupOf(d, i) === key && plain(i.label).includes(plain(query)))]);
+    if (group === "veg" || group === "fruit" || group === "etc") return farmParts(farmItems(d).filter((i) => i.field === group));
+    return [["", foodRows(d)]];
+  }
+  function farmParts(items) {
+    const cnt = (i) => (i.today && !isSurvey(i) ? i.today.n : 0);
+    if (sortBy === "n") return [["", items.slice().sort((a, b) => cnt(b) - cnt(a))]];
+    if (sortBy === "change") {
+      const ok = (i) => i.change !== null && !ORDER_NULL.includes(i.level);
+      return [["", items.filter(ok).sort((a, b) => b.change - a.change).concat(items.filter((i) => !ok(i)))]];
+    }
+    const by = new Map();
+    for (const i of items.slice().sort((a, b) => midRank(a) - midRank(b) || (a.mid < b.mid ? -1 : a.mid > b.mid ? 1 : 0) || cnt(b) - cnt(a))) {
+      const k = midName(i);
+      if (!by.has(k)) by.set(k, []);
+      by.get(k).push(i);
+    }
+    return [...by];
+  }
+  function foodRows(d) {
     if (group === "meat") return d.food.meat.items.filter((i) => i.today || i.usual).concat(d.food.meat.survey.items);  // 등급 순서 그대로
-    if (group === "fish") return d.food.fish.items;
-    const items = d.items.filter((i) => (group === "watch" ? i.watch : !i.watch));
-    const withChg = items.filter((i) => i.change !== null && !ORDER_NULL.includes(i.level)).sort((a, b) => b.change - a.change);
-    if (group === "watch" && sortBy === "impact") withChg.sort((a, b) => won7(d, b) - won7(d, a));
-    const rest = items.filter((i) => !withChg.includes(i));
-    return withChg.concat(rest);
+    return d.food.fish.items;
   }
 
   function meatWhen(day) {
@@ -177,32 +201,36 @@
   function renderKpis(d) {
     if (group === "meat" || group === "fish") { $("kpis").replaceChildren(...foodKpis(d)); return; }
     const day = d.day;
-    const s = d.summary;
+    const mine = d.items.filter((i) => i.field === group && i.today).sort((a, b) => b.today.n - a.today.n);
+    const at = (lv) => mine.filter((i) => i.level === lv).map((i) => i.label);
+    const up = at("spike_up");
+    const down = at("spike_down");
     const dayText = day.date ? md(day.date) : "-";
     let daySub = "아직 받은 낙찰 없음";
     if (day.date) {
       daySub = day.state === "진행 중" ? `진행 중 · 마지막 낙찰 ${hm(day.last_at)}` : `마감 · ${hm(day.first_at)}~${hm(day.last_at)}`;
       if (day.next) daySub += ` · 다음 거래일 ${md(day.next.date)} 시작(${n(day.next.trades)}건)`;
     }
-    const names = (a) => (a.length ? a.join(", ") : "없음");
+    const names = (a) => (a.length ? `${a.slice(0, 4).join(", ")}${a.length > 4 ? ` 외 ${a.length - 4}` : ""}` : "없음");
     $("kpis").replaceChildren(
       kpi("거래일", dayText, day.date ? `(${wd(day.date)})` : "", daySub),
       kpi("낙찰", n(day.trades), "건", day.trades ? `시세 계산에 ${n(day.used)}건 · 이상값 ${n(day.dropped)}건 뺌` : "고른 거래일 기준"),
-      kpi("급등", n(s.spike_up.length), "품목", names(s.spike_up), s.spike_up.length ? "warn" : ""),
-      kpi("급락", n(s.spike_down.length), "품목", names(s.spike_down)),
-      kpi("평소와 견준 관심 품목", `${n(s.compared)}/${n(s.watch)}`, "", `기록 ${n(s.history_days)}거래일 · 평소 = 직전 ${d.method.usual_days}거래일 중앙값`),
+      kpi("급등", n(up.length), "품목", names(up), up.length ? "warn" : ""),
+      kpi("급락", n(down.length), "품목", names(down)),
+      kpi("평소와 견준 품목", `${n(mine.filter((i) => i.change !== null && i.level !== "thin").length)}/${n(mine.length)}`, "", `기록 ${n(d.summary.history_days)}거래일 · 평소 = 직전 ${d.method.usual_days}거래일 중앙값`),
     );
   }
 
   function renderTable(d) {
     const tbl = $("tbl-prices");
+    hideTip(); // 새로 그리면 말풍선의 주인이 사라진다
     tbl.replaceChildren();
-    const watch = group === "watch";
-    const fish = group === "fish";
+    const fish = group === "fish" && !query;
+    const farm = !query && (group === "veg" || group === "fruit" || group === "etc");
     const COLS = fish ? 6 : 7;
-    $("t-hint").textContent = HINT[group];
-    const heads = fish ? [["품목"], ["조사 값", "num"], ["1주 전", "num"], ["변화", "num"], ["1달 전보다", "num hide-sm"], ["판정"]] : [["품목"], ["오늘 평균", "num"], ["평소", "num"], watch ? ["변화", "num", "change"] : ["변화", "num"], ["추이", "hide-sm"],
-      watch ? ["메뉴 영향", "num hide-sm", "impact"] : [group === "meat" ? "마리" : "낙찰", "num hide-sm"], ["판정"]];
+    $("t-hint").textContent = query ? "이름에 이 글자가 들어간 품목을 모든 묶음에서 찾습니다. 조사한 품목의 평소 칸은 1주 전 값입니다." : HINT[group];
+    const heads = fish ? [["품목"], ["조사 값", "num"], ["1주 전", "num hide-xs"], ["변화", "num"], ["1달 전보다", "num hide-sm"], ["판정"]] : [["품목", "", farm && "mid"], ["오늘 평균", "num"], ["평소", "num hide-xs"], ["변화", "num", farm && "change"], ["추이", "hide-sm"],
+      [group === "meat" && !query ? "마리" : "낙찰", "num hide-sm", farm && "n"], ["판정"]];
     const thead = el("thead");
     const htr = el("tr");
     heads.forEach(([t, cls, key]) => {
@@ -211,7 +239,7 @@
         const b = el("button", "sort", t);
         b.type = "button";
         b.dataset.sort = key;
-        if (key === "impact") withTip(b, "오늘 값이 평소와 다른 만큼, 가상 식당이 지난 7일 판 그릇 수로 치면 더 들거나 덜 드는 돈");
+        withTip(b, { mid: "종류별로 묶고, 그 안에서 낙찰이 많은 순", change: "평소보다 비싸진 순", n: "낙찰이 많은 순" }[key]);
         if (sortBy === key) th.setAttribute("aria-sort", "descending");
         b.addEventListener("click", () => { sortBy = key; renderTable(d); $("tbl-prices").querySelector(`[data-sort="${key}"]`)?.focus(); });
         th.append(b);
@@ -220,23 +248,28 @@
     });
     thead.append(htr);
     const tbody = el("tbody");
-    const items = visible(d);
-    if (!items.length) {
+    const parts = visible(d).filter(([, items]) => items.length);
+    if (!parts.length) {
       const r = el("tr");
-      const td = el("td", "empty", group === "other" ? "고른 거래일에 많이 거래된 품목이 아직 없습니다" : "아직 받은 자료가 없습니다");
+      const td = el("td", "empty", query ? "찾는 품목이 없습니다" : "아직 받은 자료가 없습니다");
       td.colSpan = heads.length;
       r.append(td);
       tbody.append(r);
     }
-    let part = "";
-    for (const it of items) {
-      if (group === "meat" && isSurvey(it) && !part) {
-        part = "축산물 조사가격 · 하루 한 번 (평소 칸은 1주 전 값)";
-        const r = el("tr", "part");
-        const c = el("td", "", part);
-        c.colSpan = COLS;
-        r.append(c);
-        tbody.append(r);
+    const partRow = (text) => {
+      const r = el("tr", "part");
+      const c = el("td", "", text);
+      c.colSpan = COLS;
+      r.append(c);
+      tbody.append(r);
+    };
+    const rows = parts.flatMap(([name, items]) => items.map((it, i) => [it, i ? "" : name]));
+    let meatPart = false;
+    for (const [it, head] of rows) {
+      if (head) partRow(head);
+      if (!query && group === "meat" && isSurvey(it) && !meatPart) {
+        meatPart = true;
+        partRow("축산물 조사가격 · 하루 한 번 (평소 칸은 1주 전 값)");
       }
       const tr = el("tr", `row${it.key === selected ? " sel" : ""}`);
       tr.tabIndex = 0;
@@ -246,17 +279,17 @@
       const td = (child, cls) => { const c = el("td", cls || ""); if (child instanceof Node) c.append(child); else c.textContent = child; return c; };
       const month = isSurvey(it) && it.ago.mm1 ? it.today.price / it.ago.mm1 - 1 : null;
       if (isSurvey(it)) {
-        tr.append(td(name), td(won(it.today.price), "num"), td(won(it.ago.ww1), "num muted"), td(changeEl(it.change, d.method.move), "num"));
+        tr.append(td(name), td(won(it.today.price), "num"), td(won(it.ago.ww1), "num muted hide-xs"), td(changeEl(it.change, d.method.move), "num"));
         if (fish) tr.append(td(changeEl(month, d.method.move), "num hide-sm"));
         else tr.append(td("", "hide-sm"), td("-", "num hide-sm"));
         tr.append(td(badge(it, d.method)));
       } else tr.append(
         td(name),
         td(it.today ? won(it.today.price) : "-", "num"),
-        td(it.usual ? won(it.usual.price) : "-", "num muted"),
+        td(it.usual ? won(it.usual.price) : "-", "num muted hide-xs"),
         td(changeEl(it.change, d.method.move), "num"),
         td(spark(it), "hide-sm"),
-        td(watch ? (impactOf(d, it) ? moneyEl(impactOf(d, it).won7, it.level === "flat") : "-") : it.today ? n(it.today.n) : "-", "num hide-sm"),
+        td(it.today ? n(it.today.n) : "-", "num hide-sm"),
         td(badge(it, d.method)),
       );
       const pick = () => {
@@ -326,9 +359,44 @@
       it.series.slice().reverse().map((p) => [`${p.d} (${wd(p.d)})`, won(p.p), srcText(p), n(p.n)]), "아직 모은 날이 없습니다");
   }
 
+  // 흐름·시장·조사가격은 누른 품목만 따로 받는다(목록을 가볍게). 받는 동안은 앞서 받은 값을 그대로 둔다
+  let asking = "";
+  async function askDetail(d, it) {
+    const want = `${it.id}@${d.generated_at}`;
+    if (asking === want) return;
+    asking = want;
+    let got = null;
+    try {
+      const r = await fetch(`data/item/${it.id}.json?t=${d.generated_at}`, { cache: "no-store" });
+      if (r.ok) got = await r.json();
+    } catch { /* 아래에서 알린다 */ }
+    if (asking !== want || data !== d) return;
+    asking = "";
+    if (got) detail = got;
+    else if (!detail || detail.key !== it.key) detail = { key: it.key, failed: true };
+    detail.at = d.generated_at; // 읽지 못했으면 다음 갱신 때 다시 묻는다
+    renderDetail(d);
+  }
+  function renderAuctionSurvey(it) {
+    const list = it.survey || [];
+    $("d-prices").hidden = !list.length;
+    if (!list.length) return;
+    $("d-prices-day").textContent = `${md(list.map((s) => s.date).sort().pop())} 조사 · 하루 한 번`;
+    table($("tbl-prices-survey"), ["품종·등급", "구분", { t: "값", num: 1 }, { t: "1주 전보다", num: 1 }],
+      list.flatMap((s) => s.rows.map((r, i) => [i ? "" : `${s.label}${s.grade && !s.label.endsWith(s.grade) ? ` ${s.grade}` : ""}`, r.se, `${won(r.price)}${per(r.basis)}`, changeEl(r.change, data.method.move)])));
+  }
+
   function renderDetail(d) {
-    const it = allItems(d).find((i) => i.key === selected);
+    let it = allItems(d).find((i) => i.key === selected);
     if (!it) return;
+    let note = "오늘 낙찰 없음";
+    if (it.id) {
+      const have = detail && detail.key === it.key ? detail : null;
+      if (!have || have.at !== d.generated_at) askDetail(d, it);
+      if (!have || have.failed) note = have ? "세부 자료를 읽지 못했습니다" : "불러오는 중";
+      it = { ...it, flow: [], markets: [], check: null, ...(have && !have.failed ? have : {}) };
+    }
+    renderAuctionSurvey(it);
     const sv = isSurvey(it);
     const meat = it.kind === "auction";
     $("d-survey").hidden = !sv;
@@ -354,18 +422,19 @@
     );
     renderImpact(d, it);
     legend($("legend-flow"), [["line", `${d.method.bucket_min}분 평균`], ["band", "가운데 50% 범위"], ["usual", "평소"]]);
-    flowChart($("chart-flow"), it, d.method.bucket_min);
+    flowChart($("chart-flow"), it, d.method.bucket_min, note);
     table($("tbl-flow"), ["시각", { t: "평균", num: 1 }, { t: "가운데 50%", num: 1 }, { t: "낙찰", num: 1 }],
-      it.flow.map((b) => [hm(b.t), won(b.p), `${won(b.lo)}~${won(b.hi)}`, n(b.n)]), "오늘 낙찰 없음");
+      it.flow.map((b) => [hm(b.t), won(b.p), `${won(b.lo)}~${won(b.hi)}`, n(b.n)]), note);
     drawTrend(it);
     table($("tbl-markets"), ["시장", { t: "평균", num: 1 }, { t: "오늘 평균 대비", num: 1 }, { t: "낙찰", num: 1 }, { t: "물량 비중", num: 1, cls: "hide-sm" }],
       it.markets.map((mk) => [mk.name, won(mk.p), changeEl(t && t.price ? mk.p / t.price - 1 : null), n(mk.n),
-        mk.share === null ? "-" : `${(mk.share * 100).toFixed(1)}%`]), "오늘 낙찰 없음");
+        mk.share === null ? "-" : `${(mk.share * 100).toFixed(1)}%`]), note);
     if (meat) {
       $("d-check").textContent = "축산물품질평가원이 받는 낙찰을 한 마리씩 모아 계산했습니다. 값이 0인 유찰은 뺐고, 돼지 평균은 탕박만, 등외를 빼고 냅니다. 소의 지난날 가운데 낙찰을 다 모으지 못한 날은 평가원이 낸 시장별 하루 평균을 마릿수로 가중해 씁니다. 등급별 평소는 직접 모은 날이 3일 쌓이면 나타납니다. 시장에서 자료가 늦게 오면 값이 나중에 조금 바뀔 수 있습니다.";
       return;
     }
     const c = it.check;
+    if (note !== "오늘 낙찰 없음") { $("d-check").textContent = ""; return; }
     $("d-check").textContent = c
       ? `같은 날 두 출처 대조 (${md(c.day)}): 낙찰 원본 집계 ${won(c.rt)} · 정산정보 ${won(c.settle)} → 차이 ${pct(c.diff)}. 차이가 크면 단위·가격 해석을 다시 봐야 합니다.`
       : "낙찰 원본과 정산정보가 같은 날 모두 다 모인 적이 아직 없어 견주지 않았습니다(가격 해석 확인용).";
@@ -386,15 +455,15 @@
     if (!data && location.hash) {  // 첫 화면에서 품목을 골라 들어온 경우 (prices.html#상추)
       let want = "";
       try { want = decodeURIComponent(location.hash.slice(1)); } catch { /* 잘못된 주소는 무시 */ }
-      const hit = d.items.find((i) => i.watch && i.label === want) || foodItems(d).find((i) => i.key === want);
+      const hit = farmItems(d).find((i) => i.label === want) || foodItems(d).find((i) => i.key === want);
       if (hit) { selected = hit.key; setGroup(groupOf(d, hit)); showPane($("card-detail")); }
     }
     data = d;
     renderKpis(d);
-    const items = visible(d);
-    if (!selected || !items.some((i) => i.key === selected)) {
-      const pickFirst = items.find((i) => i.level === "spike_up") || items.find((i) => i.today) || items[0];
-      selected = pickFirst ? pickFirst.key : null;
+    $("seg-etc").hidden = !farmItems(d).some((i) => i.field === "etc");
+    const items = visible(d).flatMap(([, list]) => list);
+    if (items.length && !items.some((i) => i.key === selected)) {
+      selected = (items.find((i) => i.today) || items[0]).key;
     }
     renderTable(d);
     renderDetail(d);
@@ -405,9 +474,18 @@
     b.addEventListener("click", () => {
       setGroup(b.dataset.group);
       selected = null;
+      query = $("find").value = "";
       if (data) render(data, Math.floor(Date.now() / 1000));
     });
   }
+
+  $("find").addEventListener("input", () => {
+    query = $("find").value.trim();
+    if (!data) return;
+    const now = allItems(data).find((i) => i.key === selected);
+    if (!query && now) setGroup(groupOf(data, now)); // 찾은 품목이 있는 묶음으로 돌아간다
+    render(data, Math.floor(Date.now() / 1000));
+  });
 
   start({
     url: "data/prices.json",

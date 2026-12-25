@@ -145,7 +145,24 @@ def test_snapshot_compares_today_with_usual_and_flags_spike(conn):
     assert items["w:감자"]["level"] == "no_today" and items["w:감자"]["series"] == []
     assert items["g:사과"]["watch"] is False and items["g:사과"]["level"] == "no_usual"
     assert d["summary"]["spike_up"] == ["배추"] and d["summary"]["spike_down"] == ["양파"]
-    assert d["summary"]["compared"] == 2 and d["summary"]["watch"] == 15 and d["summary"]["history_days"] == 9
+    assert d["summary"]["compared"] == 2 and d["summary"]["items"] == 4 and d["summary"]["history_days"] == 9
+
+
+def test_every_traded_item_is_listed(conn):
+    many = [f"나물{k:02d}" for k in range(40)]
+    db.insert_trades(conn, [rt(k, m=m, s=m) for k, m in enumerate(many)] + [rt(90 + k, m="부추", s="부추") for k in range(3)], NOW, "initial")
+    _history(conn, [shift_day(TODAY, -i) for i in range(8, 0, -1)], m="두릅", s="두릅", with_rt=False)  # 오늘은 없고 며칠 전에 거래됨
+    _history(conn, [shift_day(TODAY, -40)], m="오래전", s="오래전", with_rt=False)
+    rollup(conn, NOW)
+    d = snapshot(conn, NOW)
+    got = [i["label"] for i in d["items"] if not i["watch"]]
+    assert got[0] == "부추" and got[-1] == "두릅" and set(many) <= set(got) and "오래전" not in got  # 거래 많은 순, 오늘 없는 것은 뒤
+    assert d["summary"]["items"] == 41
+
+
+def test_place_puts_unknown_groups_in_etc():
+    assert prices.place("엽경채류") == ("veg", "잎채소") and prices.place("과실류") == ("fruit", "나무 과일")
+    assert prices.place("산채류") == ("veg", "산나물") and prices.place("약용작물류") == ("etc", "약용작물류") and prices.place("") == ("etc", "분류 없음")
 
 
 def test_thin_today_with_usual(conn):

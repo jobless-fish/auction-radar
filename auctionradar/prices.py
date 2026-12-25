@@ -28,7 +28,7 @@ from statistics import median
 
 from .timeutil import KST, kst_day, shift_day
 
-# 관심 품목: 가상 식당 체인의 핵심 식자재(목록은 가상). (보일 이름, 품목(중분류) 이름들, 품종(소분류)에 들어 있어야 할 말들)
+# 따로 묶는 품목: 품종까지 봐야 갈리는 것(대파·애호박·청양고추 등)과 가상 식당의 메뉴에 드는 것. 화면 목록은 이것과 상관없이 모두 보인다. (보일 이름, 품목(중분류) 이름들, 품종(소분류)에 들어 있어야 할 말들)
 # 품종 조건이 없으면 그 품목 전체.
 WATCH: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
     ("배추", ("배추",), ()),
@@ -48,6 +48,21 @@ WATCH: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
     ("새송이", ("새송이버섯", "새송이"), ()),
 )
 
+# 경매 자료의 대분류 이름 → (분야, 쉬운 이름, 보기)
+MIDS = {
+    "엽경채류": ("veg", "잎채소", "배추·상추"),
+    "근채류": ("veg", "뿌리채소", "무·당근"),
+    "조미채소류": ("veg", "양념채소", "고추·마늘·파"),
+    "과채류": ("veg", "열매채소", "오이·호박"),
+    "양채류": ("veg", "서양채소", "브로콜리·파프리카"),
+    "버섯류": ("veg", "버섯", "새송이·표고"),
+    "서류": ("veg", "감자·고구마", "감자·고구마"),
+    "과실류": ("fruit", "나무 과일", "사과·감귤"),
+    "과일과채류": ("fruit", "열매 과일", "딸기·토마토"),
+}
+# 동향 그래프에는 넣지 않고 시세 목록에서만 자리를 정해 주는 대분류. 여기에도 없으면 '그 밖'에 대분류 이름 그대로 둔다
+LIST_ONLY = {"산채류": ("veg", "산나물"), "수실류": ("fruit", "밤·견과")}
+
 ROLLUP_DAYS = 100  # 집계를 다시 볼 기간(달력 일). 정산 채우기(90일)와 예측 학습 기간을 덮는다
 SNAPSHOT_DAYS = 60  # 시세 화면이 읽는 지난 날(달력 일). 차트 28거래일 + 평소 7거래일을 넉넉히 덮는다
 SERIES_DAYS = 28  # 추이 차트(거래일)
@@ -62,7 +77,6 @@ SPIKE_Z = 2.0  # 평소 흔들림(σ)의 2배를 넘으면 급등·급락 (σ를
 MIN_SIGMA_DIFFS = 5  # σ를 낼 최소 날짜 간 변화 수
 OUTLIER = 5.0
 FLOW_BUCKET_S = 900  # 오늘 흐름: 15분 단위
-TOP_OTHER = 15  # 관심 품목 밖에서 많이 거래된 품목 수
 TOP_MARKETS = 8
 FULL_SHARE = 0.70  # 그날 행 수가 평소의 이만큼은 돼야 '다 모인 날'
 USABLE_SHARE = 0.30  # 이만큼도 안 모인 출처는 값을 내지 않는다
@@ -208,7 +222,7 @@ def rollup(conn: sqlite3.Connection, now: float) -> str:
 # ---- 품목 묶기 ----------------------------------------------------------------
 @lru_cache(maxsize=8192)
 def item_key(m: str, s: str) -> tuple[str, str, bool] | None:
-    """(키, 보일 이름, 관심 품목인지). 관심 품목이 아니면 품목(중분류) 이름으로 묶는다."""
+    """(키, 보일 이름, 따로 묶는 품목인지). 아니면 품목(중분류) 이름으로 묶는다."""
     for label, mm, subs in WATCH:
         if m in mm and (not subs or any(x in s for x in subs)):
             return f"w:{label}", label, True
@@ -219,6 +233,12 @@ def item_key(m: str, s: str) -> tuple[str, str, bool] | None:
     if not m:
         return None
     return f"g:{m}", m, False
+
+
+def place(lclsf: str) -> tuple[str, str]:
+    """대분류 → (시세 목록의 묶음, 종류 이름)."""
+    hit = MIDS.get(lclsf) or LIST_ONLY.get(lclsf)
+    return (hit[0], hit[1]) if hit else ("etc", lclsf or "분류 없음")
 
 
 # ---- 지난 날 읽기 (시세 화면과 예측이 함께 쓴다) ---------------------------------
@@ -489,19 +509,20 @@ def snapshot(conn: sqlite3.Connection, now: int, keep: dict | None = None) -> di
         if today_d and usual and usual["price"]:
             change = round(today_d["price"] / usual["price"] - 1, 4)
         level = classify(today_d["n"] if today_d else 0, change, sigma, today_d is not None, usual is not None)
-        return {"key": key, "label": label, "watch": watch, "group": lclsf.get(key) or "", "basis": basis,
+        field, mid = place(lclsf.get(key) or "")
+        return {"key": key, "label": label, "watch": watch, "group": lclsf.get(key) or "", "field": field, "mid": mid, "basis": basis,
                 "volume": volume(h, per_day, cur, today_d["base"], done) if today_d else None,
                 "today": today_d, "usual": usual, "change": change, "sigma": _r(sigma, 4), "level": level,
                 "series": series, "flow": flow, "markets": markets, "check": check}
 
     items = [build(f"w:{label}") for label, _, _ in WATCH]
-    others = [k for k in live_by if not k.startswith("w:")]
-    if others:
-        others.sort(key=lambda k: -sum(len(v) for v in live_by[k].values()))
-    else:  # 오늘 낙찰이 없으면 지난 날 물량으로
-        others = sorted((k for k in hist if not k.startswith("w:")),
-                        key=lambda k: -sum(c.get("rt", c.get("settle", [0, 0, 0]))[2] for per in hist[k].values() for c in per.values()))
-    items += [build(k) for k in others[:TOP_OTHER]]
+    # 오늘이나 평소를 재는 날들에 한 번이라도 거래된 품목은 모두 보인다. 거래가 많은 순
+    near = set(usual_days)
+    seen_n = {k: sum(len(v) for v in per.values()) for k, per in live_by.items()}
+    past_n = {k: sum(max(c[2] for c in cells.values()) for per in per_basis.values() for d, cells in per.items() if d in near)
+              for k, per_basis in hist.items()}
+    others = [k for k in {*seen_n, *past_n} if not k.startswith("w:") and (seen_n.get(k) or past_n.get(k))]
+    items += [build(k) for k in sorted(others, key=lambda k: (-seen_n.get(k, 0), -past_n.get(k, 0), k))]
 
     state = None
     if cur:
@@ -509,16 +530,17 @@ def snapshot(conn: sqlite3.Connection, now: int, keep: dict | None = None) -> di
     if keep is not None:
         enough = not rows or len(live) >= USABLE_SHARE * median(rows.values())  # 새벽에 막 시작한 날은 몇 시장 값뿐이다
         keep.update(history=h, live=live_by, day=cur, state=state, enough=enough)
-    lv = [i for i in items if i["watch"]]
+    live_items = [i for i in items if i["today"]]
+    loud = sorted(live_items, key=lambda i: -i["today"]["n"])  # 이름을 몇 개만 적을 때 거래가 많은 품목이 앞에 오게
     return {
         "generated_at": now,
         "day": {"date": cur, "state": state, "first_at": min(ats) if ats else None, "last_at": max(ats) if ats else None,
                 "trades": day_rows, "used": len(live), "dropped": dropped, "next": nxt},
         "summary": {
-            "watch": len(lv),
-            "compared": sum(1 for i in lv if i["change"] is not None and i["level"] != "thin"),
-            "spike_up": [i["label"] for i in items if i["level"] == "spike_up"],
-            "spike_down": [i["label"] for i in items if i["level"] == "spike_down"],
+            "items": len(live_items),
+            "compared": sum(1 for i in live_items if i["change"] is not None and i["level"] != "thin"),
+            "spike_up": [i["label"] for i in loud if i["level"] == "spike_up"],
+            "spike_down": [i["label"] for i in loud if i["level"] == "spike_down"],
             "history_days": len(days),
         },
         "items": items,

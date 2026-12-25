@@ -71,12 +71,12 @@ def _learner(forecast: dict) -> dict | None:
 
 
 def _moves(forecast: dict, signal: float) -> tuple[list[str], list[str]]:
-    """지금 쓰는 예측 방식이 다음 거래일에 오르거나 내린다고 본 관심 품목."""
+    """지금 쓰는 예측 방식이 다음 거래일에 오르거나 내린다고 본 품목."""
     up, down = [], []
     champ = forecast["champion"]["model"]
     for i in forecast["next"]:
         p = i["preds"].get(champ)
-        if not i["watch"] or not p or not i["base_price"]:
+        if not p or not i["base_price"]:
             continue
         c = p["p"] / i["base_price"] - 1
         if c >= signal:
@@ -86,12 +86,11 @@ def _moves(forecast: dict, signal: float) -> tuple[list[str], list[str]]:
     return up, down
 
 
-def glance(items: list[dict], orders: dict, forecast: dict, health: dict, show_orders: bool = True) -> list[dict]:
+def glance(market: dict, orders: dict, forecast: dict, health: dict, show_orders: bool = True) -> list[dict]:
     """맨 위 요약 칸. level이 warn이면 눈에 띄게 그린다. show_orders가 꺼지면 발주 칸을 뺀다."""
-    up = [i["label"] for i in items if i["level"] == "spike_up"]
-    down = [i["label"] for i in items if i["level"] == "spike_down"]
-    out = [{"label": "오늘 시장", "value": f"급등 {len(up)} · 급락 {len(down)}" if items else "-", "level": "warn" if up else "",
-            "sub": f"메뉴에 쓰는 {len(items)}품목 가운데" if items else "오늘 견줄 값이 아직 없음"}]
+    up, down, seen = market["spike_up"], market["spike_down"], market["compared"]
+    out = [{"label": "오늘 시장", "value": f"급등 {len(up)} · 급락 {len(down)}" if seen else "-", "level": "warn" if up else "",
+            "sub": f"{seen}품목 가운데" if seen else "오늘 견줄 값이 아직 없음"}]
     menus = orders["costs"].get("menus", [])
     hot = _menus(orders)
     out.append({"label": "메뉴 원가 (가상)", "value": f"{len(hot)}/{len(menus)}개 오름" if menus else "-", "level": "warn" if hot else "",

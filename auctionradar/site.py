@@ -1,7 +1,7 @@
 """화면을 정적 파일로 만든다 (상시 서버에서 Caddy가 내려 준다).
 
 - index.html: 한눈에 보기 (data/home.json, 아래 화면들의 값을 옮겨 담은 것)
-- prices.html: 오늘 시세 (data/prices.json)
+- prices.html: 오늘 시세 (data/prices.json은 목록, 품목 하나의 흐름·시장·조사가격은 data/item/*.json)
 - forecast.html: 예측·채점 (data/forecast.json)
 - orders.html: 발주(가상 식당 체인, 읽기 전용) (data/orders.json)
 - explain.html: Claude 해설(근거 숫자·검증·발주 초안) (data/explain.json)
@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -56,6 +57,18 @@ ADMIN_SWAPS = (
 CASE_IMAGES = tuple(f"case-{n}.webp" for n in ("order", "biz", "growth", "md", "report", "ship"))  # ? 창의 그림
 STATIC_FILES = (*CASE_IMAGES, "common.js", "cases.js", "home.js", "ops.js", "prices.js", "forecast.js", "orders.js", "explain.js", "style.css")
 
+DETAIL = ("flow", "markets", "check", "survey")  # 품목을 눌러야 보이는 값. 목록 파일에서 빼 가볍게 둔다
+
+
+def split_items(items: list[dict]) -> tuple[list[dict], dict[str, dict]]:
+    """(목록에 둘 값, 파일 이름 → 품목 하나의 세부). 파일 이름은 키에서 정해 새로 만들어도 바뀌지 않는다."""
+    rows, files = [], {}
+    for i in items:
+        fid = hashlib.sha256(i["key"].encode()).hexdigest()[:12]
+        rows.append({k: v for k, v in i.items() if k not in DETAIL} | {"id": fid})
+        files[fid] = {"key": i["key"]} | {k: i.get(k) for k in DETAIL}
+    return rows, files
+
 
 def page_html(cadence_s: int, name: str = "index.html") -> str:
     html = (STATIC_DIR / name).read_text(encoding="utf-8")
@@ -90,6 +103,7 @@ def export_site(conn: sqlite3.Connection, out: Path, now: int, s: Settings, *, c
     pr = prices.snapshot(conn, now, keep)
     pr["cadence_s"] = cadence_s
     pr["food"] = food.snapshot(conn, now)
+    pr["food"]["farm"]["items"] = food.attach_survey(pr["items"], pr["food"]["farm"])
     pr["health"] = data["health"]  # 시세 화면 머리에도 수집 상태를 보인다
     fc = forecast.snapshot(conn, now)
     fc["cadence_s"] = cadence_s
@@ -106,8 +120,13 @@ def export_site(conn: sqlite3.Connection, out: Path, now: int, s: Settings, *, c
     hm["food"] = food.headline(pr["food"])
     hm["trend"] = trend.snapshot(keep, pr["food"])
     if hm["items"] and (meat := food.brief(pr["food"])):
-        hm["glance"][0]["sub"] = f"{len(hm['items'])}품목 · {meat}"
+        hm["glance"][0]["sub"] = f"{pr['summary']['compared']}품목 · {meat}"
     hm["health"] = data["health"]
+    pr["items"], details = split_items(pr["items"])
+    (out / "data" / "item").mkdir()
+    for fid, d in details.items():
+        body = json.dumps(d | {"generated_at": now}, ensure_ascii=False, separators=(",", ":"))
+        (out / "data" / "item" / f"{fid}.json").write_text(body, encoding="utf-8")
     sizes = {}
     for name, d in (("ops.json", data), ("prices.json", pr), ("forecast.json", fc), ("orders.json", od),
                     ("explain.json", ex), ("home.json", hm)):

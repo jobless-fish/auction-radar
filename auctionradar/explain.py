@@ -131,6 +131,11 @@ class ExplainError(Exception):
 
 
 # ---- 숫자 쓰기 ---------------------------------------------------------------------
+def _some(names: list[str], k: int = 5) -> str:
+    """거래가 많은 순으로 k개까지만 이름을 적는다."""
+    return "없음" if not names else ", ".join(names[:k]) + (f" 외 {len(names) - k}개" if len(names) > k else "")
+
+
 def _won(v: float | None) -> str:
     if v is None:
         return "모름"
@@ -220,9 +225,8 @@ def collect(conn: sqlite3.Connection, now: int) -> dict:
     items = [i for i in pr["items"] if i["watch"]]
     if day["date"]:
         ups, downs = pr["summary"]["spike_up"], pr["summary"]["spike_down"]
-        f.add("market", f"{day['date']} 경매({day['state'] or '상태 모름'}): 낙찰 {day['trades']:,}건, 관심 품목 {pr['summary']['watch']}개 중 "
-              f"{pr['summary']['compared']}개를 평소와 비교. 급등 {len(ups)}개({', '.join(ups) or '없음'}), "
-              f"급락 {len(downs)}개({', '.join(downs) or '없음'}).")
+        f.add("market", f"{day['date']} 경매({day['state'] or '상태 모름'}): 낙찰 {day['trades']:,}건, 거래된 채소·과일 {pr['summary']['items']}품목 중 "
+              f"{pr['summary']['compared']}개를 평소와 비교. 급등 {len(ups)}개({_some(ups)}), 급락 {len(downs)}개({_some(downs)}).")
     else:
         f.add("market", "최근 10일 안에 들어온 낙찰 원본이 없어, 품목 값은 마지막 거래일 집계로 봅니다.")
 

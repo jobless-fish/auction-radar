@@ -10,7 +10,6 @@
   const FLAT = 0.02; // 예측 변화가 ±2% 안이면 '비슷'
   const KIND = { promote: ["ok", "교체"], reject: ["down", "관문 탈락"], skip: ["warn", "건너뜀"], void: ["warn", "채점 제외"], start: ["ok", "시작"] };
   const ALARM = { stale: "자료 끊김", volume: "거래량 급감", rt_settle: "출처 차이", drift: "분포 변화", error_up: "오차 증가", coverage: "구간 적중 낮음" };
-  let group = "watch";
   let selected = null;
   let data = null;
 
@@ -79,8 +78,7 @@
 
   // ---- 다음 거래일 예측 표 ------------------------------------------------------------
   function visible(d) {
-    const items = d.next.filter((i) => (group === "watch" ? i.watch : !i.watch));
-    return items.slice().sort((a, b) => {
+    return d.next.slice().sort((a, b) => {
       const ca = lead(a).c, cb = lead(b).c;
       if (ca === null) return 1;
       if (cb === null) return -1;
@@ -110,7 +108,7 @@
         sc ? `${rate(sc.mape)} (${sc.n})` : "-"] };
     });
     table($("tbl-next"), heads, rows.map((r) => r.cells),
-      d.base ? (group === "watch" ? "기준일에 거래된 관심 품목이 없습니다" : "기준일에 많이 거래된 다른 품목이 없습니다")
+      d.base ? "기준일에 거래된 품목이 없습니다"
         : "아직 예측이 없습니다. 거래일 자료가 모이면 기준일마다(12시 이후) 한 번 냅니다.");
     const trs = $("tbl-next").querySelectorAll("tbody tr");
     rows.forEach((r, i) => {
@@ -368,15 +366,6 @@
     renderRetrain(d);
     renderLists(d);
     renderFoot(d);
-  }
-
-  for (const b of document.querySelectorAll(".seg button")) {
-    b.addEventListener("click", () => {
-      group = b.dataset.group;
-      for (const x of document.querySelectorAll(".seg button")) x.setAttribute("aria-selected", x === b ? "true" : "false");
-      selected = null;
-      if (data) render(data, Math.floor(Date.now() / 1000));
-    });
   }
 
   start({

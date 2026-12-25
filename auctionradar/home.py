@@ -119,7 +119,7 @@ def snapshot(prices: dict, orders: dict, forecast: dict, health: dict, *, show_o
         "rules": {k: orders["rules"][k] for k in ("propose_hour", "deadline_hour")}, "markup": orders["chain"]["markup"],
         "items": items, "absent": [i["label"] for i in prices["items"] if i["watch"] and i["label"] in used and i["label"] not in names],
         "approval": _approval(orders) if show_orders else None,
-        "glance": advice.glance(picked, orders, forecast, health, show_orders),
+        "glance": advice.glance(prices["summary"], orders, forecast, health, show_orders),
         "issues": advice.issues(picked, money, orders, forecast, health, show_orders),
         "advice": advice.advice(picked, money, orders, forecast, show_orders),
     }

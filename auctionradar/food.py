@@ -46,7 +46,9 @@ USUAL_WITHIN = 14  # 평소는 이 안의 날로만 낸다(달력 일). 지난�
 WHOLE = "closed = 1 AND last_full_at IS NOT NULL"  # 끝까지 받은 날. 나머지 날의 평균은 지난 값으로 쓰지 않는다
 READ_DAYS = 60  # 화면이 읽는 지난 날(달력 일)
 DAY_DONE_HOUR = 17  # 이 시각이 지나야 그날 경매가 다 모였다고 본다(가장 늦은 제주 돼지가 16시에 끝난다)
-SURVEY_CTGRY = {"600": "fish", "500": "meat"}  # 부류: 수산물, 축산물
+SURVEY_CTGRY = {"600": "fish", "500": "meat", "100": "farm", "200": "farm", "300": "farm", "400": "farm"}  # 부류 → 쓰는 곳
+CTGRY_NAME = {"100": "식량작물", "200": "채소류", "300": "특용작물", "400": "과일류", "500": "축산물", "600": "수산물"}
+FARM_FIELD = {"200": "veg", "400": "fruit"}  # 경매에 없는 농산물을 놓을 묶음. 나머지는 '그 밖'
 SURVEY_SERIES = 28
 SURVEY_STALE = 30  # 가장 새 조사일이 이보다 오래되면 보이지 않는다
 HANJA = {"大": "대", "中": "중", "小": "소"}  # 조사가격의 크기 표기
@@ -367,9 +369,9 @@ class FoodCollector:
         self.conn.executemany(f"INSERT OR REPLACE INTO survey_prices VALUES ({', '.join('?' * 18)})", rows)
         self.conn.commit()
         if not rows:
-            return f"받은 {len(items):,}행에 수산물·축산물 없음"
-        fish = sum(1 for r in rows if SURVEY_CTGRY[r[1]] == "fish")
-        return f"조사일 {max(r[0] for r in rows)[5:]} · 수산물 {fish} · 축산물 {len(rows) - fish}"
+            return f"받은 {len(items):,}행에 쓸 값 없음"
+        num_of = lambda want: sum(1 for r in rows if SURVEY_CTGRY[r[1]] == want)  # noqa: E731
+        return f"조사일 {max(r[0] for r in rows)[5:]} · 농산물 {num_of('farm')} · 수산물 {num_of('fish')} · 축산물 {num_of('meat')}"
 
     def purge(self, today: str) -> int:
         before = self.conn.total_changes
@@ -506,11 +508,13 @@ def _survey(conn: sqlite3.Connection, want: str, now: int) -> dict:
         for o, orows in sorted(fresh.items()):
             if o != se:
                 ob, od = _unit(orows[-1]["unit"], orows[-1]["unit_sz"])
-                others.append({"se": orows[-1]["se_nm"], "price": _r(orows[-1]["price"] / od), "basis": ob})
+                ow = orows[-1]["ww1"]
+                others.append({"se": orows[-1]["se_nm"], "price": _r(orows[-1]["price"] / od), "basis": ob,
+                               "change": round(orows[-1]["price"] / ow - 1, 4) if ow else None})
         name = r["item_nm"] if r["vrty_nm"] in ("", r["item_nm"]) else f"{r['item_nm']} {r['vrty_nm']}"
         items.append({
             "key": f"{want}:" + ":".join(key), "name": r["item_nm"], "label": name, "grade": HANJA.get(r["grd_nm"], r["grd_nm"]), "se": r["se_nm"], "watch": False, "basis": basis, "kind": "survey",
-            "group": "수산물" if want == "fish" else "축산물", "date": r["exmn_date"], "today": {"price": at(r["price"]), "n": 1},
+            "group": CTGRY_NAME[r["ctgry_cd"]], "ctgry": r["ctgry_cd"], "vrty": r["vrty_nm"], "date": r["exmn_date"], "today": {"price": at(r["price"]), "n": 1},
             "ago": {k: at(r[k]) for k in ("dd1", "ww1", "mm1", "yy1")}, "change": change, "others": others,
             "level": classify(prices.MIN_TODAY_TRADES, change, None, True, change is not None),
             "series": [{"d": x["exmn_date"], "p": _r(x["price"] / _unit(x["unit"], x["unit_sz"])[1]), "src": "survey", "n": 1}
@@ -526,12 +530,36 @@ def _survey(conn: sqlite3.Connection, want: str, now: int) -> dict:
     return {"day": day, "items": items}
 
 
+def _plain(name: str) -> str:
+    """이름 맞추기용: 괄호와 빈칸을 뺀다. '브로콜리(녹색꽃양배추)' → '브로콜리'"""
+    return re.sub(r"\(.*?\)|\s", "", name)
+
+
+def attach_survey(items: list[dict], farm: dict) -> list[dict]:
+    """농산물 조사가격을 같은 이름의 경매 품목에 붙이고(item["survey"]), 짝이 없는 것은 목록에 따로 놓을 줄로 돌려준다."""
+    keys = {i["key"]: i for i in items}
+    names: dict[str, dict] = {}
+    for i in items:
+        names.setdefault(_plain(i["label"]), i)
+    alone = []
+    for s in farm["items"]:
+        k = prices.item_key(s["name"], s["vrty"])
+        hit = (names.get(_plain(s["vrty"])) or (keys.get(k[0]) if k else None) or names.get(_plain(s["name"]))
+               or (names.get("마늘") if s["name"].endswith("마늘") or "마늘(" in s["name"] else None))
+        if hit is None:
+            alone.append(s | {"field": FARM_FIELD.get(s["ctgry"], "etc"), "mid": s["group"]})
+            continue
+        rows = [{"se": s["se"], "price": s["today"]["price"], "basis": s["basis"], "change": s["change"]}, *s["others"]]
+        hit.setdefault("survey", []).append({"label": s["label"], "grade": s["grade"], "date": s["date"], "rows": rows})
+    return alone
+
+
 def snapshot(conn: sqlite3.Connection, now: int) -> dict:
     meat, fish, retail = _meat(conn, now), _survey(conn, "fish", now), _survey(conn, "meat", now)
     up = lambda items, lv: [i["label"] for i in items if i["level"] in lv]  # noqa: E731
     meat["survey"] = retail
     fish["up"], fish["down"] = up(fish["items"], ("up", "spike_up")), up(fish["items"], ("down", "spike_down"))
-    return {"meat": meat, "fish": fish}
+    return {"meat": meat, "fish": fish, "farm": _survey(conn, "farm", now)}
 
 
 def brief(food: dict) -> str:

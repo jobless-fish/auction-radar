@@ -388,6 +388,11 @@ details.as-table summary { cursor: pointer; }
 /* 시세 화면 */
 .seg { display: inline-flex; gap: 2px; margin-top: 8px; padding: 3px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); }
 #card-table .seg { flex-wrap: wrap; }
+.find-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.find-row .seg { margin-top: 0; }
+.find { font: inherit; font-size: 13px; flex: 0 1 180px; min-width: 120px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-1); color: var(--text-primary); }
+.find::placeholder { color: var(--text-3); }
+.find:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .tbl.price tr.part td { padding-top: 14px; font-size: 12px; font-weight: 600; color: var(--text-secondary); background: none; }
 .seg button { font: inherit; font-size: 12.5px; font-weight: 600; border: 0; background: transparent; color: var(--text-secondary); padding: 4px 10px; border-radius: 6px; cursor: pointer; }
 .seg button small { font-weight: 500; color: var(--text-3); margin-left: 2px; }
@@ -799,4 +804,11 @@ main[data-mode="pane"] .intro.scroll { flex: 1; min-height: 0; }
   #glance .kpi, #glance .kpi:nth-child(n + 4) { grid-column: auto; padding: 4px 9px; }
   #glance .kpi .value { font-size: 14px; }
   .foot { padding-bottom: 4px; }
+}
+/* 휴대폰: 평소 값은 세부에서 보고, 표에는 값·변화·판정이 잘리지 않게 둔다 */
+@media (max-width: 560px) {
+  .tbl.price .hide-xs { display: none; }
+  .tbl.price .item { white-space: normal; overflow-wrap: anywhere; }
+  .tbl.price .item .unit { display: block; margin-left: 0; }
+  .tbl.price tr.part td { white-space: normal; }
 }
