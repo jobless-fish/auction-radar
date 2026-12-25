@@ -270,7 +270,9 @@
   // ---- 최근 거래일 추이: 하루 평균(선·점) + 오늘(빈 점, 잠정) + 평소 계산 구간(옅은 띠)·평소(점선) ----
   // 시세 화면과 첫 화면이 함께 쓴다
   const per = (b) => `원/${b}`;
-  const SRC = { settle: "정산정보", rt: "낙찰 원본 집계", live: "오늘 낙찰(잠정)", meat: "낙찰 집계", official: "평가원 시장 평균", survey: "조사가격" };
+  const perOf = (item) => (item.cur ? `${item.cur}/${item.basis}` : per(item.basis)); // 수입 단가는 달러다
+  const dayText = (item, d) => (item.monthly ? `${d.slice(0, 4)}년 ${Number(d.slice(5, 7))}월` : `${d} (${wd(d)})`);
+  const SRC = { settle: "정산정보", rt: "낙찰 원본 집계", live: "오늘 낙찰(잠정)", meat: "낙찰 집계", official: "평가원 시장 평균", survey: "조사가격", quote: "평가원 발표", trade: "관세청 수출입실적" };
   function usualLine(f, m, y, v, label) {
     f.s.append(svg("line", { x1: m.l, x2: m.l + f.iw, y1: y(v), y2: y(v), class: "usual" }));
     const t = svg("text", { x: m.l + f.iw + 6, y: y(v) + 4, class: "usual-label" });
@@ -284,7 +286,7 @@
 
   // 하루 평균 추이의 범례
   function trendLegend(item) {
-    if (item.kind === "survey") return [["line-pt", "조사가격"]];
+    if (item.kind === "survey") return [["line-pt", item.monthly ? "한 달 수입 단가" : item.part ? "발표 값" : "조사가격"]];
     const out = [["line-pt", "하루 평균"], ["live", "오늘(잠정)"], ["zone", "평소 계산 구간"], ["usual", "평소"]];
     if (item.series.some((p) => p.cov)) out.splice(1, 0, ["part", "덜 모인 날"]);
     return out;
@@ -312,7 +314,7 @@
     sr.forEach((p, i) => {
       if ((sr.length - 1 - i) % every) return;
       const t = svg("text", { x: x(i), y: f.H - 6, "text-anchor": "middle", class: "tick" });
-      t.textContent = p.src === "live" ? "오늘" : md(p.d);
+      t.textContent = p.src === "live" ? "오늘" : item.monthly ? p.d.slice(2, 7).replace("-", ".") : md(p.d);
       f.s.append(t);
     });
     if (usual) usualLine(f, m, y, usual, `평소 ${won(usual)}`);
@@ -329,7 +331,7 @@
     if (live >= 0) f.s.append(svg("circle", { cx: x(live), cy: y(sr[live].p), r: 5, class: "pt live" }));
     hover(f, m, sr.map((_, i) => x(i)), (i) => {
       const p = sr[i];
-      return { x: x(i), y: y(p.p), text: `${p.d} (${wd(p.d)})\n${won(p.p)}${per(item.basis)}\n${srcText(p)} · ${n(p.n)}${p.src === "settle" ? "행" : "건"}` };
+      return { x: x(i), y: y(p.p), text: `${dayText(item, p.d)}\n${won(p.p)}${perOf(item)}\n${srcText(p)}${item.kind === "survey" ? "" : ` · ${n(p.n)}${p.src === "settle" ? "행" : "건"}`}` };
     });
     box.append(f.s);
   }
@@ -513,6 +515,6 @@
     $, SVG, cadence, hm, mdhm, n, nowS, ago, until, sec, el, tag, table,
     showTip, moveTip, hideTip, withTip, svg, topRounded, niceMax, bars, renderStatus, kpi, start,
     won, pct, md, wd, changeEl, amount, volumeText, niceRange, frame, yAxis, smooth, noneText, legend, hover,
-    per, SRC, srcText, trendLegend, usualLine, trendChart,
+    per, perOf, dayText, SRC, srcText, trendLegend, usualLine, trendChart,
   });
 })();

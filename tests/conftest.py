@@ -177,6 +177,8 @@ class FakeKat:
         if request.url.path.endswith("/service/user/grade/liveauct"):
             d = q["auctDate"]
             return ekape_xml(self.meat_summary.get(f"{d[:4]}-{d[4:6]}-{d[6:]}", []))
+        if "/service/user/grade/poultry/" in request.url.path or request.url.path.endswith("/getNitemtradeList"):
+            return ekape_xml([])  # 값은 test_quotes.py에서 따로 흉내 낸다
         page = int(q.get("pageNo", 1))
         rows = int(q.get("numOfRows", 10))
         if (self.slow_rows and rows >= self.slow_rows) or (self.slow_if and self.slow_if(request.url.path, q)):

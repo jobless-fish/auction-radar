@@ -10,7 +10,7 @@ from pathlib import Path
 from .api import ApiError
 from .timeutil import kst_day, parse_kst
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
@@ -360,6 +360,15 @@ CREATE TABLE IF NOT EXISTS meat_official (
     PRIMARY KEY (trd_date, item)
 );
 
+-- 경매가 아닌 고기 값: 닭·오리·계란(하루), 양고기 수입 단가(달, 그 달 1일로 적는다)
+CREATE TABLE IF NOT EXISTS quotes (
+    day    TEXT NOT NULL, src TEXT NOT NULL,   -- src: 받은 기능 이름, 수입 단가는 trade
+    type   TEXT NOT NULL,                      -- 생체·도체·산지… / 나라 코드
+    field  TEXT NOT NULL,                      -- 규격·거래처 칸 이름 / HS 6자리
+    price  REAL NOT NULL, qty REAL,            -- 원/kg·원/30개 / 달러/kg과 무게(kg)
+    PRIMARY KEY (src, type, field, day)
+);
+
 -- 도·소매 조사가격(하루 한 번) 가운데 수산물·축산물. 값은 조사 단위(unit_sz × unit) 그대로
 CREATE TABLE IF NOT EXISTS survey_prices (
     exmn_date  TEXT NOT NULL, ctgry_cd TEXT NOT NULL,
@@ -618,6 +627,8 @@ def used_today(conn: sqlite3.Connection, group: str, now: int) -> int:
     """작업 묶음이 오늘 쓴 호출. 소·돼지는 여러 기능을 합쳐 한 몫으로 센다."""
     if group == "meat":
         return conn.execute("SELECT COUNT(*) FROM calls WHERE kst_day = ? AND api LIKE 'meat.%'", (kst_day(now),)).fetchone()[0]
+    if group == "quote":
+        return conn.execute("SELECT COUNT(*) FROM calls WHERE kst_day = ? AND api LIKE 'quote.%'", (kst_day(now),)).fetchone()[0]
     return calls_today(conn, {"survey": "recent"}.get(group, group), now)
 
 

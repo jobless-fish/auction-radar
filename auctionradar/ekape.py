@@ -29,6 +29,14 @@ EKAPE_PATHS: dict[str, str] = {
     "pig": "/liveauct/pig",
     "cattle_day": "/auct/cattle",  # 기간별 등급별 경락가격. 여러 날을 물으면 합쳐 줄 수 있어 하루씩 묻는다
     "pig_day": "/auct/pigGrade",
+    # 가금산물 일일거래가격 (15073985)
+    "chicken": "/poultry/chickenDomae",
+    "chicken_farm": "/poultry/chickenSanji",
+    "native": "/poultry/nativechichen",  # 기관이 적은 철자 그대로다
+    "egg": "/poultry/egg",
+    "duck": "/poultry/duck",
+    # 관세청 품목별 국가별 수출입실적 (15100475). 응답 모양이 같아 함께 쓴다
+    "trade": "https://apis.data.go.kr/1220000/nitemtrade/getNitemtradeList",
 }
 
 
@@ -58,7 +66,7 @@ def parse_xml(status: int, text: str) -> list[dict]:
 
 class EkapeClient:
     def __init__(self, key: str, *, base_url: str = EKAPE_URL, timeout_s: float = 30.0, user_agent: str = "auction-radar/0.1", transport: httpx.BaseTransport | None = None,
-                 on_call: CallHook | None = None, allow: Callable[[str], None] | None = None):
+                 on_call: CallHook | None = None, allow: Callable[[str], None] | None = None, group: str = "meat"):
         key = (key or "").strip()
         if not key:
             raise ValueError("인증키가 비어 있습니다")
@@ -66,6 +74,7 @@ class EkapeClient:
         self._http = httpx.Client(base_url=base_url, timeout=timeout_s, headers={"User-Agent": user_agent}, transport=transport)
         self._on_call = on_call
         self._allow = allow
+        self._group = group  # 호출 기록에서 몫을 나누는 이름
 
     def close(self) -> None:
         self._http.close()
@@ -85,7 +94,7 @@ class EkapeClient:
             err = e
             err.message = redact(err.message, self._key)
         if self._on_call is not None:
-            self._on_call(f"meat.{api}", params, err, len(rows), len(rows), int((time.monotonic() - t0) * 1000))
+            self._on_call(f"{self._group}.{api}", params, err, len(rows), len(rows), int((time.monotonic() - t0) * 1000))
         if err is not None:
             raise err from None
         return rows

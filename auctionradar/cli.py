@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import db, explain, forecast, orders
 from .api import KIND_LABEL, ApiError, KatClient
-from .collect import Collector, make_client, make_ekape
+from .collect import Collector, make_client, make_ekape, make_quotes
 from .config import KEY_ENV, load_settings, service_key
 from .ekape import EkapeClient
 from .runner import Runner, load_status
@@ -148,14 +148,15 @@ def cmd_run(conn, s, *, once: bool, transport, now, sleep) -> int:
     key = service_key()
     client = make_client(key, conn, s, transport=transport, sleep=sleep, now=now) if key else None
     ekape = make_ekape(key, conn, s, transport=transport, now=now) if key else None
+    quotes = make_quotes(key, conn, s, transport=transport, now=now) if key else None
     del key
     if client is None:
         log.warning("인증키(%s)가 없어 수집하지 않고 기다립니다. 운영 화면에 '인증키 없음'으로 보입니다", KEY_ENV)
-    runner = Runner(conn, Collector(conn, client, s, now, ekape) if client else None, s, now=now)
+    runner = Runner(conn, Collector(conn, client, s, now, ekape, quotes) if client else None, s, now=now)
     try:
         runner.loop(stop.wait, max_steps=1 if once else None)
     finally:
-        for c in (client, ekape):
+        for c in (client, ekape, quotes):
             if c is not None:
                 c.close()
     return 0

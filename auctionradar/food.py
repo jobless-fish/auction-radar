@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from statistics import median
 
-from . import db, prices
+from . import db, prices, quotes
 from .api import ApiError, KatClient
 from .config import Settings
 from .db import num
@@ -558,6 +558,7 @@ def snapshot(conn: sqlite3.Connection, now: int) -> dict:
     meat, fish, retail = _meat(conn, now), _survey(conn, "fish", now), _survey(conn, "meat", now)
     up = lambda items, lv: [i["label"] for i in items if i["level"] in lv]  # noqa: E731
     meat["survey"] = retail
+    meat["quotes"] = quotes.snapshot(conn, now)
     fish["up"], fish["down"] = up(fish["items"], ("up", "spike_up")), up(fish["items"], ("down", "spike_down"))
     return {"meat": meat, "fish": fish, "farm": _survey(conn, "farm", now)}
 

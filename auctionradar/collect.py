@@ -16,6 +16,7 @@ from statistics import median
 
 from . import db, prices
 from .ekape import EkapeClient
+from .quotes import QuoteCollector
 from .food import FoodCollector
 from .api import CODE_KINDS, ApiError, KatClient, realtime_params, settle_params
 from .config import Settings
@@ -96,14 +97,26 @@ def make_ekape(key: str, conn: sqlite3.Connection, s: Settings, *, transport=Non
     return EkapeClient(key, user_agent=s.user_agent, transport=transport, on_call=call_recorder(conn, now), allow=allow)
 
 
+
+def make_quotes(key: str, conn: sqlite3.Connection, s: Settings, *, transport=None, now=time.time) -> EkapeClient:
+    """닭·오리·계란과 수입 단가. 경매와 다른 자료라 호출 몫을 따로 센다."""
+    def allow(api: str) -> None:
+        used = db.used_today(conn, "quote", int(now()))
+        if used >= s.quote_daily_budget:
+            raise ApiError("budget", api, f"오늘 {used}회 호출해 예산 {s.quote_daily_budget}회를 다 썼습니다")
+
+    return EkapeClient(key, user_agent=s.user_agent, transport=transport, on_call=call_recorder(conn, now), allow=allow, group="quote")
+
+
 class Collector:
     def __init__(self, conn: sqlite3.Connection, client: KatClient, settings: Settings, now: Callable[[], float] = time.time,
-                 ekape: EkapeClient | None = None):
+                 ekape: EkapeClient | None = None, quotes: EkapeClient | None = None):
         self.conn = conn
         self.client = client
         self.s = settings
         self._now = now
         self.food = FoodCollector(conn, ekape, client, settings, now)
+        self.quotes = QuoteCollector(conn, quotes, settings, now) if quotes else None
 
     # ---- 코드표 -------------------------------------------------------------
     def refresh_codes(self, kinds: tuple[str, ...] = CODE_KINDS) -> dict[str, int]:
@@ -305,5 +318,7 @@ class Collector:
         self.conn.execute("DELETE FROM calls WHERE at < ?", (now - self.s.call_log_retain_days * 86400,))
         out["calls"] = self.conn.total_changes - before
         out["food"] = self.food.purge(today)
+        if self.quotes:
+            out["quotes"] = self.quotes.purge(today)
         self.conn.commit()
         return out

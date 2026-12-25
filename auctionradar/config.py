@@ -59,6 +59,8 @@ class Settings:
     meat_resync_every_s: int = 2 * 3600
     meat_backfill_days: int = 45
     meat_daily_budget: int = 900  # 소·돼지를 합친 하루 호출. 개발계정 한도(1,000회로 알려짐) 앞에서 멈춘다
+    quote_every_s: int = 6 * 3600  # 닭·오리·계란(하루 한 번 발표)과 양고기 수입 단가(한 달에 한 번)
+    quote_daily_budget: int = 200
     survey_every_s: int = 3 * 3600  # 도·소매 조사가격(하루 한 번 바뀐다)
     # 정산: 최근 며칠은 매번 다시 받고(늦게 들어오는 행), 그 앞은 빈 날짜·시장만 한 번에 이만큼씩 채운다
     settle_refresh_days: int = 2
