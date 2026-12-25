@@ -83,8 +83,8 @@
     let x = e.clientX + pad, y = e.clientY + pad;
     if (x + w > window.innerWidth - 8) x = e.clientX - w - pad;
     if (y + h > window.innerHeight - 8) y = e.clientY - h - pad;
-    tip.style.left = `${x}px`;
-    tip.style.top = `${y}px`;
+    tip.style.left = `${Math.max(8, x)}px`; // 좁은 화면에서 왼쪽·위로 나가지 않게
+    tip.style.top = `${Math.max(8, y)}px`;
   }
   function hideTip() { tip.hidden = true; }
   function withTip(node, text) {

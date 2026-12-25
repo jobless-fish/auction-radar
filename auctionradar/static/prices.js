@@ -23,7 +23,8 @@
     "생선", "오징어·낙지", "조개·전복", "게·새우", "멍게·해삼", "해조류", "김·미역·건어물", "어묵·젓갈", "민물고기",
     "곡물·콩", "깨·땅콩", "약초·인삼", "가공식품"]; // 첫 화면과 같은 순서
   let group = "veg";
-  let sortBy = "mid"; // mid: 종류별로 묶고 거래 많은 순, change: 비싸진 순, n: 낙찰 많은 순
+  let sortBy = ""; // 비면 종류별 묶음. 아니면 누른 제목(SORT의 이름)
+  let sortDir = -1; // -1 큰 것부터, 1 작은 것부터
   let query = "";
   let detail = null; // 누른 품목의 세부 {key, generated_at, flow, markets, origins, check, survey} (data/item/*.json)
   let selected = null;
@@ -72,6 +73,15 @@
   }
 
   // ---- 오늘 흐름: 15분 평균(선) + 가운데 50% 범위(띠) + 평소(점선) ---------------
+  // 30분 넘게 낙찰이 없던 곳에서 나눈 토막들. 그 사이는 값이 없으므로 실선으로 잇지 않는다
+  function flowParts(flow, bucketMin) {
+    const segs = [];
+    flow.forEach((b, i) => {
+      if (!i || b.t - flow[i - 1].t > 2 * bucketMin * 60) segs.push([]);
+      segs[segs.length - 1].push(b);
+    });
+    return segs;
+  }
   function flowChart(box, item, bucketMin, note) {
     const m = { l: 52, r: 68, t: 10, b: 22 };
     const f = frame(box, `${item.label} 오늘 경매가 흐름`, m);
@@ -94,12 +104,7 @@
       f.s.append(tx);
     }
     const cx = (b) => x(b.t + B / 2);
-    // 30분 넘게 비면 선을 끊는다 (경매가 쉰 동안을 이어 그리지 않는다)
-    const segs = [];
-    fl.forEach((b, i) => {
-      if (!i || b.t - fl[i - 1].t > 2 * B) segs.push([]);
-      segs[segs.length - 1].push(b);
-    });
+    const segs = flowParts(fl, bucketMin);
     for (const sg of segs) {
       if (sg.length === 1) {
         const b = sg[0];
@@ -111,6 +116,10 @@
       f.s.append(svg("path", { d: `${top}${bot}Z`, class: "band" }));
     }
     if (usual) usualLine(f, m, y, usual, `평소 ${won(usual)}`);
+    segs.slice(1).forEach((sg, i) => {
+      const a = segs[i][segs[i].length - 1];
+      f.s.append(svg("line", { x1: cx(a), y1: y(a.p), x2: cx(sg[0]), y2: y(sg[0].p), class: "gap" }));
+    });
     for (const sg of segs) {
       if (sg.length === 1) {
         f.s.append(svg("circle", { cx: cx(sg[0]), cy: y(sg[0].p), r: 4, class: "pt" }));
@@ -157,17 +166,52 @@
   }
   // [[묶음 이름(없으면 ""), 품목들]]
   function visible(d) {
+    const parts = groupedItems(d);
+    return sortBy ? sorted(parts.flatMap(([, items]) => items)) : parts;
+  }
+  // 제목을 누르면 묶음을 풀고 한 줄로 세운다. 값이 없는 품목은 어느 방향이든 맨 뒤에 둔다
+  const LEVEL_RANK = { spike_up: 5, up: 4, flat: 3, down: 2, spike_down: 1 };
+  const changeOf = (i) => (ORDER_NULL.includes(i.level) ? null : i.change);
+  const usualOf = (i) => (isSurvey(i) ? agoOf(i) : i.usual && i.usual.price);
+  const countOf = (i) => (i.today && (!isSurvey(i) || i.kg) ? i.today.n : null);
+  const trendOf = (i) => (i.series.length > 1 && (!isSurvey(i) || i.part) ? i.series[i.series.length - 1].p / i.series[0].p - 1 : null);
+  const SORT = {
+    label: { first: 1, by: (i) => i.label, tip: "가나다순" },
+    price: { first: -1, by: (i) => i.today && i.today.price, unit: true, tip: "비싼 순. 단위가 다른 값은 나눠서 세웁니다" },
+    usual: { first: -1, by: usualOf, unit: true, tip: "평소 값이 비싼 순. 단위가 다른 값은 나눠서 세웁니다" },
+    change: { first: -1, by: changeOf, tip: "평소보다 많이 오른 순" },
+    trend: { first: -1, by: trendOf, tip: "그래프의 처음보다 지금이 많이 오른 순" },
+    n: { first: -1, by: countOf, tip: "많이 팔린 순" },
+    level: { first: -1, by: (i) => LEVEL_RANK[i.level] || null, tip: "급등 → 상승 → 보합 → 하락 → 급락 순" },
+  };
+  function sorted(items) {
+    const { by, unit } = SORT[sortBy];
+    const none = (v) => v === null || v === undefined;
+    const cmp = (a, b) => (typeof a === "string" ? a.localeCompare(b, "ko") : a - b) * sortDir;
+    const order = (a, b) => {
+      const x = by(a);
+      const y = by(b);
+      if (none(x) || none(y)) return none(x) - none(y);
+      return cmp(x, y) || (sortBy === "level" ? cmp(a.change || 0, b.change || 0) : 0) || a.label.localeCompare(b.label, "ko");
+    };
+    const list = items.slice().sort(order);
+    if (!unit) return [["", list]];
+    const units = new Map();
+    for (const i of list) {
+      const u = perOf(i);
+      if (!units.has(u)) units.set(u, []);
+      units.get(u).push(i);
+    }
+    const parts = [...units].sort((a, b) => b[1].length - a[1].length);
+    return parts.length > 1 ? parts.map(([u, a]) => [`${u} 값`, a]) : [["", list]];
+  }
+  function groupedItems(d) {
     if (query) return GROUPS.map(([key, name]) => [name, allItems(d).filter((i) => groupOf(d, i) === key && callNames(i).concat(plain(i.label)).some((t) => t.includes(plain(query))))]);
     if (group === "meat") return [["", d.food.meat.items.filter((i) => i.today || i.usual).concat(d.food.meat.quotes.items, d.food.meat.survey.items)]]; // 등급 순서 그대로
     return farmParts(farmItems(d).filter((i) => i.field === group).concat(group === "fish" ? d.food.fish.items.concat(d.food.fish.landing.items) : []));
   }
   function farmParts(items) {
     const cnt = (i) => (i.today && !isSurvey(i) ? i.today.n : 0);
-    if (sortBy === "n") return [["", items.slice().sort((a, b) => cnt(b) - cnt(a))]];
-    if (sortBy === "change") {
-      const ok = (i) => i.change !== null && !ORDER_NULL.includes(i.level);
-      return [["", items.filter(ok).sort((a, b) => b.change - a.change).concat(items.filter((i) => !ok(i)))]];
-    }
     const by = new Map();
     for (const i of items.slice().sort((a, b) => midRank(a) - midRank(b) || (midName(a) < midName(b) ? -1 : midName(a) > midName(b) ? 1 : 0) || cnt(b) - cnt(a))) {
       const k = midName(i);
@@ -233,24 +277,28 @@
     const tbl = $("tbl-prices");
     hideTip(); // 새로 그리면 말풍선의 주인이 사라진다
     tbl.replaceChildren();
-    const farm = !query && group !== "meat";
     const COLS = 7;
     $("t-hint").textContent = query ? "이름에 이 글자가 들어간 품목을 모든 묶음에서 찾습니다. 조사한 품목의 평소 칸은 1주 전 값입니다." : HINT[group];
-    const heads = [["품목", "", farm && "mid"], ["오늘 평균", "num"], ["평소", "num hide-xs"], ["변화", "num", farm && "change"], ["추이", "hide-sm"],
-      [group === "meat" && !query ? "마리" : "낙찰", "num hide-sm", farm && "n"], ["판정"]];
+    const heads = [["품목", "", "label"], ["오늘 평균", "num", "price"], ["평소", "num hide-xs", "usual"], ["변화", "num", "change"], ["추이", "hide-sm", "trend"],
+      [group === "meat" && !query ? "마리" : "낙찰", "num hide-sm", "n"], ["판정", "", "level"]];
     const thead = el("thead");
     const htr = el("tr");
     heads.forEach(([t, cls, key]) => {
-      const th = el("th", cls || "", key ? "" : t);
-      if (key) {
-        const b = el("button", "sort", t);
-        b.type = "button";
-        b.dataset.sort = key;
-        withTip(b, { mid: "종류별로 묶고, 그 안에서 낙찰이 많은 순", change: "평소보다 비싸진 순", n: "낙찰이 많은 순" }[key]);
-        if (sortBy === key) th.setAttribute("aria-sort", "descending");
-        b.addEventListener("click", () => { sortBy = key; renderTable(d); $("tbl-prices").querySelector(`[data-sort="${key}"]`)?.focus(); });
-        th.append(b);
-      }
+      const th = el("th", cls || "");
+      const b = el("button", "sort", t);
+      b.type = "button";
+      b.dataset.sort = key;
+      withTip(b, `${SORT[key].tip}. 다시 누르면 거꾸로, 한 번 더 누르면 원래 묶음으로 돌아갑니다`);
+      if (sortBy === key) th.setAttribute("aria-sort", sortDir < 0 ? "descending" : "ascending");
+      b.addEventListener("click", () => {
+        if (sortBy !== key) [sortBy, sortDir] = [key, SORT[key].first];
+        else if (sortDir === SORT[key].first) sortDir = -sortDir;
+        else sortBy = "";
+        renderTable(d);
+        tbl.closest(".scroll").scrollTop = 0;
+        tbl.querySelector(`[data-sort="${key}"]`)?.focus({ preventScroll: true });
+      });
+      th.append(b);
       htr.append(th);
     });
     thead.append(htr);
@@ -274,7 +322,7 @@
     let meatPart = "";
     for (const [it, head] of rows) {
       if (head) partRow(head);
-      if (!query && group === "meat" && isSurvey(it) && meatPart !== (it.part || "survey")) {
+      if (!query && !sortBy && group === "meat" && isSurvey(it) && meatPart !== (it.part || "survey")) {
         meatPart = it.part || "survey";
         partRow(it.part || "축산물 조사가격 · 하루 한 번 (평소 칸은 1주 전 값)");
       }
@@ -449,7 +497,8 @@
       stat("오늘 물량", it.volume ? amount(it.volume.now, it.basis) : "-", volumeSub(it.volume, it.basis, d.method)),
     );
     renderImpact(d, it);
-    legend($("legend-flow"), [["line", `${d.method.bucket_min}분 평균`], ["band", "가운데 50% 범위"], ["usual", "평소"]]);
+    legend($("legend-flow"), [["line", `${d.method.bucket_min}분 평균`], ["band", "가운데 50% 범위"], ["usual", "평소"]]
+        .concat(flowParts(it.flow, d.method.bucket_min).length > 1 ? [["gap", "낙찰 없던 시간"]] : []));
     flowChart($("chart-flow"), it, d.method.bucket_min, note);
     table($("tbl-flow"), ["시각", { t: "평균", num: 1 }, { t: "가운데 50%", num: 1 }, { t: "낙찰", num: 1 }],
       it.flow.map((b) => [hm(b.t), won(b.p), `${won(b.lo)}~${won(b.hi)}`, n(b.n)]), note);
