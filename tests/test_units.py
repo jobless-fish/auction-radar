@@ -16,8 +16,10 @@ def test_audit_counts_units_and_compares_packs(tmp_path):
     rows = [fish(i, 100000, "10", "kg") for i in range(6)] + [fish(10 + i, 90000, "1", "kg") for i in range(2)]
     rows += [fish(20, 5000, "1", "마리"), fish(21, 5000, "0", "kg")]
     db.insert_trades(conn, rows, int(NOW), "initial")
-    db.insert_settlements(conn, [settle_row(1)], int(NOW))
+    crab = {"gds_lclsf_nm": "활 해면갑각류", "gds_mclsf_nm": "게", "gds_sclsf_nm": "대게", "unit_qty": "1", "unit_tot_qty": "20"}
+    db.insert_settlements(conn, [settle_row(1), settle_row(2) | crab], int(NOW))
     d = units.audit(conn, NOW)
+    assert d["sea"] == [{"label": "게(활)", "n": 1, "p": 45000.0, "packs": [{"size": 1.0, "unit": "kg", "pkg": "망", "n": 1, "p": 45000.0}]}]
     f = d["fields"]["fish"]
     assert (f["rows"], f["skipped"], f["units"]) == (10, 1, {"kg": 9, "마리": 1})
     it = d["items"][0]
@@ -29,7 +31,7 @@ def test_audit_counts_units_and_compares_packs(tmp_path):
 def test_settle_two_ways_agree(tmp_path):
     conn = db.connect(str(tmp_path / "u.db"))
     db.insert_trades(conn, [trade(i) for i in range(5)], int(NOW), "initial")
-    db.insert_settlements(conn, [settle_row(1) | {"unit_tot_qty": "1000"}], int(NOW))
+    db.insert_settlements(conn, [settle_row(1)], int(NOW))
     st = units.audit(conn, NOW)["items"][0]["settle"]
     assert st == {"n": 1, "by_total": 900.0, "by_pack": 900.0}
 

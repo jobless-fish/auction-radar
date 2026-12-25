@@ -76,7 +76,7 @@ def settle_row(i: int, day: str = "2026-12-15", market: str = "110001") -> dict:
         "grd_nm": ["특", "상", "보통"][i % 3],
         "plor_cd": "1",
         "plor_nm": "전남 해남",
-        "unit_tot_qty": "100",
+        "unit_tot_qty": "1000",
         "totprc": "900000",
         "lwprc": str(8000 + i),
         "hgprc": "10000",

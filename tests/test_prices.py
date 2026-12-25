@@ -21,7 +21,8 @@ def rt(i, day=TODAY, m="배추", s="배추", price=9000, unit_qty="10", unit_nm=
 
 def st(i, day, m="배추", s="배추", avg=9000, unit_qty="10", tot=900000):
     r = settle_row(i, day=day)
-    r.update({"gds_mclsf_nm": m, "gds_sclsf_nm": s, "avgprc": str(avg), "unit_qty": unit_qty, "totprc": str(tot)})
+    r.update({"gds_mclsf_nm": m, "gds_sclsf_nm": s, "avgprc": str(avg), "unit_qty": unit_qty, "totprc": str(tot),
+              "unit_tot_qty": str(tot / avg * float(unit_qty))})
     return r
 
 
@@ -75,6 +76,32 @@ def test_settle_rows_use_total_over_average_as_packages(conn):
     r = conn.execute("SELECT * FROM daily_items WHERE src='settle'").fetchone()
     assert r["n"] == 2 and r["base"] == pytest.approx(1000 + 500)
     assert r["amount"] / r["base"] == pytest.approx((900000 + 600000) / 1500)
+
+
+def test_settle_trusts_total_weight_over_pack_weight(conn):
+    """포장 무게가 잘못 적혀도(1kg을 20kg으로) 총가격 ÷ 총물량으로 낸다. 총물량이 없으면 포장으로 센다."""
+    wrong = st(0, "2026-12-15", avg=8000, unit_qty="20", tot=800000) | {"unit_tot_qty": "100"}
+    none = st(1, "2026-12-15", s="봄배추", avg=9000, tot=900000) | {"unit_tot_qty": ""}
+    db.insert_settlements(conn, [wrong, none], NOW)
+    rollup(conn, NOW)
+    got = {r["sclsf_nm"]: (r["amount"] / r["base"], r["base"]) for r in conn.execute("SELECT * FROM daily_items WHERE src='settle'")}
+    assert got["배추"] == pytest.approx((8000, 100)) and got["봄배추"] == pytest.approx((900, 1000))
+
+
+def test_new_reading_method_redoes_settle_days_in_parts(conn, monkeypatch):
+    days = [shift_day(TODAY, -k) for k in range(1, 6)]
+    for i, d in enumerate(days):
+        db.insert_settlements(conn, [st(i, d)], NOW)
+    rollup(conn, NOW)
+    conn.execute("UPDATE daily_items SET amount = 1")
+    assert rollup(conn, NOW) == "바뀐 날 없음"
+    monkeypatch.setattr(prices, "ROLLUP_VERSION", "next")
+    monkeypatch.setattr(prices, "REDO_MAX", 3)
+    left = lambda: [r[0] for r in conn.execute("SELECT trd_date FROM daily_items WHERE amount = 1 ORDER BY trd_date DESC")]  # noqa: E731
+    rollup(conn, NOW)
+    assert left() == days[3:]  # 새 날부터
+    rollup(conn, NOW)
+    assert left() == [] and rollup(conn, NOW) == "바뀐 날 없음"
 
 
 def test_rollup_redoes_only_changed_days_and_keeps_history(conn):

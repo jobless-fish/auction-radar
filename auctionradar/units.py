@@ -18,10 +18,11 @@ from .prices import _r, basis_of, item_key, place
 from .timeutil import kst_day, shift_day
 
 META = "units"
-VERSION = 1  # 세는 방법을 바꾸면 올린다. 다르면 그날 안이라도 다시 센다
+VERSION = 2  # 세는 방법을 바꾸면 올린다. 다르면 그날 안이라도 다시 센다
 TRADE_DAYS = 7
 SETTLE_DAYS = 3
 TOP_PACKS = 8
+SEA_DAYS = 14  # 생선은 실시간 낙찰에 거의 없어 정산정보로 본다
 MIN_ROWS = 5
 
 TRADES = ("SELECT lclsf_nm, mclsf_nm, sclsf_nm, unit_nm, unit_qty, pkg_nm, COUNT(*), "
@@ -29,6 +30,30 @@ TRADES = ("SELECT lclsf_nm, mclsf_nm, sclsf_nm, unit_nm, unit_qty, pkg_nm, COUNT
           "FROM trades WHERE trd_date >= ? AND price > 0 GROUP BY 1, 2, 3, 4, 5, 6")
 SETTLES = ("SELECT lclsf_nm, mclsf_nm, sclsf_nm, unit_nm, COUNT(*), SUM(totprc), SUM(unit_tot_qty), SUM(totprc / avgprc * unit_qty) "
            "FROM settlements WHERE trd_date IN ({}) AND totprc > 0 AND avgprc > 0 AND unit_qty > 0 AND unit_tot_qty > 0 GROUP BY 1, 2, 3, 4")
+
+SEA = ("SELECT lclsf_nm, mclsf_nm, sclsf_nm, unit_nm, unit_qty, pkg_nm, COUNT(*), SUM(totprc), SUM(unit_tot_qty) "
+       "FROM settlements WHERE trd_date >= ? AND lclsf_nm IN ({}) AND totprc > 0 AND unit_tot_qty > 0 GROUP BY 1, 2, 3, 4, 5, 6")
+
+
+def sea(conn: sqlite3.Connection, today: str) -> list[dict]:
+    """수산물 품목마다 정산정보의 단위·포장 크기별 건수와 kg당 값."""
+    start = shift_day(today, -SEA_DAYS)
+    groups = [r[0] for r in conn.execute("SELECT DISTINCT lclsf_nm FROM settlements WHERE trd_date >= ?", (start,)) if place(r[0] or "")[0] == "fish"]
+    acc: dict[tuple, dict] = defaultdict(dict)
+    for l, m, s, unit, size, pkg, n, won, tot in conn.execute(SEA.format(", ".join("?" * len(groups))), (start, *groups)) if groups else ():
+        k = item_key(m or "", s or "", l or "")
+        if not k:
+            continue
+        b = basis_of(unit)
+        c = acc[(k[0], k[1])].setdefault((size, unit, pkg or ""), [0, 0.0, 0.0])
+        c[0] += n
+        c[1] += won
+        c[2] += tot * (b[1] if b else 1.0)
+    out = []
+    for (_, label), by in acc.items():
+        out.append({"label": label, "n": sum(c[0] for c in by.values()), "p": _r(sum(c[1] for c in by.values()) / sum(c[2] for c in by.values())),
+                    "packs": [{"size": z, "unit": u, "pkg": g, "n": c[0], "p": _r(c[1] / c[2])} for (z, u, g), c in sorted(by.items(), key=lambda kv: -kv[1][0])[:TOP_PACKS]]})
+    return sorted(out, key=lambda i: -i["n"])
 
 
 def audit(conn: sqlite3.Connection, now: float) -> dict:
@@ -79,7 +104,7 @@ def audit(conn: sqlite3.Connection, now: float) -> dict:
     items.sort(key=lambda i: -i["n"])
     return {"day": today, "version": VERSION, "trade_days": TRADE_DAYS, "settle_days": days,
             "fields": {k: {"rows": f["rows"], "skipped": f["skipped"], "units": dict(sorted(f["units"].items(), key=lambda kv: -kv[1]))} for k, f in fields.items()},
-            "items": items}
+            "items": items, "sea": sea(conn, today)}
 
 
 def load(conn: sqlite3.Connection) -> dict | None:

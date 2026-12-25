@@ -27,6 +27,7 @@ from datetime import date, datetime
 from functools import lru_cache
 from statistics import median
 
+from .db import get_meta, set_meta
 from .timeutil import KST, kst_day, shift_day
 
 # 따로 묶는 품목: 품종까지 봐야 갈리는 것(대파·애호박·청양고추 등)과 가상 식당의 메뉴에 드는 것. 화면 목록은 이것과 상관없이 모두 보인다. (보일 이름, 품목(중분류) 이름들, 품종(소분류)에 들어 있어야 할 말들)
@@ -73,6 +74,8 @@ SEA = (("내수면", "민물고기"), ("해면어류", "생선"), ("해면패류
 RAW_FISH = frozenset("넙치 볼락 돔 농어 숭어 방어 민어 전갱이 바리 가자미 쥐치 연어 고등어 노래미 전어 병어 오징어 갑오징어 낙지 문어 전복 해삼 개불 우렁쉥이".split())
 SEA_STATE = re.compile(r"(신선|냉동|활) |(건제품)$")
 
+ROLLUP_VERSION = "2"  # 정산 행을 읽는 방법을 바꾸면 올린다. 지난 날을 다시 모은다
+REDO_MAX = 40  # 한 번에 다시 모을 (날, 출처) 수
 ROLLUP_DAYS = 100  # 집계를 다시 볼 기간(달력 일). 정산 채우기(90일)와 예측 학습 기간을 덮는다
 SNAPSHOT_DAYS = 60  # 시세 화면이 읽는 지난 날(달력 일). 차트 28거래일 + 평소 7거래일을 넉넉히 덮는다
 SERIES_DAYS = 28  # 추이 차트(거래일)
@@ -209,7 +212,10 @@ def settle_point(r: sqlite3.Row) -> Point | None:
     if pk is None:
         return None
     basis, per = pk
-    tot = r["totprc"]
+    tot, qty = r["totprc"], r["unit_tot_qty"]
+    if tot and tot > 0 and qty and qty > 0:  # 총물량이 함께 온다. 포장 무게는 잘못 적힌 줄이 섞여 있어(부추·만감 등) 이쪽을 믿는다
+        base = qty * per / r["unit_qty"]
+        return Point(r["lclsf_nm"] or "", r["mclsf_nm"] or "", r["sclsf_nm"] or "", basis, tot / base, tot, base)
     pkgs = tot / avg if tot and tot > 0 else 1.0
     return Point(r["lclsf_nm"] or "", r["mclsf_nm"] or "", r["sclsf_nm"] or "", basis, avg / per, avg * pkgs, per * pkgs)
 
@@ -237,7 +243,7 @@ def drop_outliers(points: list[Point]) -> tuple[list[Point], int]:
 # ---- 지난 날 집계 -----------------------------------------------------------
 TRADE_SQL = ("SELECT lclsf_nm, mclsf_nm, sclsf_nm, market_nm, origin_nm, scsbd_at, price, qty, unit_qty, unit_nm "
              "FROM trades WHERE trd_date = ?")
-SETTLE_SQL = "SELECT lclsf_nm, mclsf_nm, sclsf_nm, totprc, avgprc, unit_qty, unit_nm FROM settlements WHERE trd_date = ?"
+SETTLE_SQL = "SELECT lclsf_nm, mclsf_nm, sclsf_nm, totprc, avgprc, unit_qty, unit_nm, unit_tot_qty FROM settlements WHERE trd_date = ?"
 
 
 def _rollup_day(conn: sqlite3.Connection, day: str, src: str) -> int:
@@ -264,12 +270,16 @@ def _rollup_day(conn: sqlite3.Connection, day: str, src: str) -> int:
 def rollup(conn: sqlite3.Connection, now: float) -> str:
     """원본 행 수가 바뀐 날만 다시 모은다. 원본이 보관 기간으로 지워진 날의 집계는 그대로 둔다."""
     start = shift_day(kst_day(now), -ROLLUP_DAYS)
+    if get_meta(conn, "rollup_version") != ROLLUP_VERSION:
+        conn.execute("DELETE FROM rollup_state WHERE src = 'settle'")
+        set_meta(conn, "rollup_version", ROLLUP_VERSION)
     done = {(r[0], r[1]): r[2] for r in conn.execute("SELECT trd_date, src, src_rows FROM rollup_state WHERE trd_date >= ?", (start,))}
     redo = []
     for src, table in (("rt", "trades"), ("settle", "settlements")):
         for day, cnt in conn.execute(f"SELECT trd_date, COUNT(*) FROM {table} WHERE trd_date >= ? GROUP BY trd_date", (start,)):
             if cnt and done.get((day, src)) != cnt:
                 redo.append((day, src, cnt))
+    redo = sorted(redo, reverse=True)[:REDO_MAX]  # 한꺼번에 많으면 새 날부터 나눠서 한다. 그동안 수집이 멈추지 않게
     dropped = 0
     for day, src, cnt in redo:
         dropped += _rollup_day(conn, day, src)
