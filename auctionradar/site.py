@@ -6,7 +6,7 @@
 - orders.html: 발주(가상 식당 체인, 읽기 전용) (data/orders.json)
 - explain.html: Claude 해설(근거 숫자·검증·발주 초안) (data/explain.json)
 - admin/index.html: 발주 승인(관리자). 웹 서버가 비밀번호로 막고, 데이터와 결정은 승인 서버(api/)가 맡는다
-- ops.html: 수집 운영 (data/ops.json)
+- ops.html: 수집 운영 (data/ops.json, 거래 단위 점검은 data/units.json)
 
 파이썬 프로그램을 밖에 열지 않는다. 1분마다 DB를 읽어 JSON을 굳히고, 화면(js)이 그것을 그린다.
 옆 폴더에 다 만든 뒤 링크만 바꿔 끼워(publish_site) 웹 서버가 반쯤 만든 폴더를 내보내지 않게 한다.
@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import Settings
-from . import explain, food, forecast, home, orders, prices, trend
+from . import explain, food, forecast, home, orders, prices, trend, units
 from .ops import snapshot
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -129,7 +129,7 @@ def export_site(conn: sqlite3.Connection, out: Path, now: int, s: Settings, *, c
         (out / "data" / "item" / f"{fid}.json").write_text(body, encoding="utf-8")
     sizes = {}
     for name, d in (("ops.json", data), ("prices.json", pr), ("forecast.json", fc), ("orders.json", od),
-                    ("explain.json", ex), ("home.json", hm)):
+                    ("explain.json", ex), ("home.json", hm), ("units.json", units.load(conn) or {})):
         body = json.dumps(d, ensure_ascii=False, separators=(",", ":"))
         (out / "data" / name).write_text(body, encoding="utf-8")
         sizes[name] = len(body.encode())

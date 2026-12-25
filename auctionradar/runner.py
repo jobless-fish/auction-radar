@@ -27,7 +27,7 @@ from dataclasses import dataclass, field, fields
 from datetime import datetime
 from statistics import median
 
-from . import db, forecast, orders, prices
+from . import db, forecast, orders, prices, units
 from .api import KIND_LABEL, ApiError
 from .collect import Collector
 from .config import Settings
@@ -146,6 +146,8 @@ class Runner:
             job.streak = int(o.get("streak") or 0)
             if not job.streak:
                 job.next_at = float(o.get("next_at") or 0)
+            if job.name == "rollup" and self.conn and units.stale(self.conn, self._now()):
+                job.next_at = 0.0
             if job.name == "quotes" and self.col and self.col.quotes and self.col.quotes.behind():
                 job.next_at = 0.0  # 새로 더한 자료를 다음 차례까지 기다리지 않는다
 
@@ -237,7 +239,9 @@ class Runner:
         return self.col.landing.poll()  # type: ignore[union-attr]
 
     def _rollup(self) -> str:
-        return prices.rollup(self.conn, self._now())
+        out = prices.rollup(self.conn, self._now())
+        extra = units.refresh(self.conn, self._now())
+        return f"{out} · {extra}" if extra else out
 
     def _forecast(self) -> str:
         return forecast.run(self.conn, self._now())
