@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import Settings
-from . import explain, food, forecast, home, orders, prices, trend, units
+from . import advice, explain, food, forecast, home, orders, prices, trend, units
 from .ops import snapshot
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -36,6 +36,9 @@ PAGES = ("index.html", "prices.html", "forecast.html", "orders.html", "explain.h
 ADMIN_PAGE = "admin/index.html"
 # 발주 화면을 첫 화면·탭·해설에 드러낼지. 끄면 링크와 문구만 빠진다(제안 계산, 관리자 승인 화면, orders.html 주소는 그대로).
 SHOW_ORDERS = False
+# 첫 화면의 '문제와 제안' 묶음과 가상 메뉴 원가 칸. 급등 품목은 시세 화면에서, 활용 사례는 ? 창에서 보이므로 뺐다
+SHOW_ADVICE = False
+ADVICE_ONLY = re.compile(r"<!--advice-->(.*?)<!--/advice-->", re.S)
 ORDERS_ONLY = re.compile(r"<!--orders-->(.*?)<!--/orders-->", re.S)  # HTML에서 발주를 드러낼 때만 남기는 토막
 # 관리자 화면은 발주 화면(orders.html)을 그대로 쓰고, 이 바꿈만 한다(한 벌만 고치면 되게)
 ADMIN_SWAPS = (
@@ -72,6 +75,7 @@ def split_items(items: list[dict]) -> tuple[list[dict], dict[str, dict]]:
 
 def page_html(cadence_s: int, name: str = "index.html") -> str:
     html = (STATIC_DIR / name).read_text(encoding="utf-8")
+    html = ADVICE_ONLY.sub(r"\1" if SHOW_ADVICE else "", html)
     html = ORDERS_ONLY.sub(r"\1" if SHOW_ORDERS else "", html)
     marker = '<meta charset="utf-8">'
     if marker not in html:
@@ -121,6 +125,10 @@ def export_site(conn: sqlite3.Connection, out: Path, now: int, s: Settings, *, c
     hm["trend"] = trend.snapshot(keep, pr["food"])
     if hm["items"] and (meat := food.brief(pr["food"])):
         hm["glance"][0]["sub"] = f"{pr['summary']['compared']}품목 · {meat}"
+    if not SHOW_ADVICE:
+        hm["glance"] = [g for g in hm["glance"] if g["label"] != advice.MENU_COST]
+        for k in ("issues", "advice"):
+            hm.pop(k)
     hm["health"] = data["health"]
     pr["items"], details = split_items(pr["items"])
     (out / "data" / "item").mkdir()

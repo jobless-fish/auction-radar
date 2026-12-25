@@ -5,6 +5,7 @@
   const { $, el, table, n, won, md, wd, hm, changeEl, amount, volumeText, legend, renderStatus, kpi, showPane, per, srcText, trendLegend, trendChart, showTip, moveTip, hideTip, svg, frame, yAxis, smooth, niceRange, hover, pct, noneText, start } = window.AR;
   const STEPS = ["s-auction", "s-price", "s-cost", "s-order", "s-approve"].filter($); // 발주를 숨기면 뒤의 두 단계가 없다
   const ORDERS = STEPS.includes("s-order");
+  const ADVICE = !!$("pick"); // '문제와 제안' 묶음을 빼면(site.py SHOW_ADVICE) 시장 동향만 그린다
   const LEVEL = { spike_up: "급등", up: "상승", flat: "평소와 비슷", down: "하락", spike_down: "급락" };
   const kg = (v) => Number(v).toLocaleString("ko-KR", { maximumFractionDigits: 1 });
   const rate = (v) => `${(v * 100).toFixed(1)}%`;
@@ -495,7 +496,7 @@
     $("d-title").closest(".card").querySelector(".scroll").scrollTop = 0;
     showPane($("detail"));
   }
-  for (const b of $("kinds").children) {
+  if (ADVICE) for (const b of $("kinds").children) {
     b.addEventListener("click", () => {
       for (const x of $("kinds").children) {
         x.setAttribute("aria-pressed", x === b ? "true" : "false");
@@ -506,10 +507,11 @@
   function itemOf(d, id) { return d.items.find((x) => `price:${x.label}` === id) || null; }
   function render(d, now) {
     data = d;
-    const id = current(d);
-    const it = itemOf(d, id);
     renderStatus(d, now);
     $("glance").replaceChildren(...d.glance.map((g) => kpi(g.label, g.value, "", g.sub, g.level)));
+    if (!ADVICE) { renderTrends(d); return; }
+    const id = current(d);
+    const it = itemOf(d, id);
     renderPick(d, it);
     renderFood(d);
     renderTrends(d); // 위쪽 줄이 다 놓인 뒤에 그려야 그래프가 남은 높이에 맞는다
@@ -518,5 +520,5 @@
     renderAdvice(d);
     $("foot-method").textContent = ` 원가는 경매가에 유통 비용을 더해(×${d.markup}) 계산합니다.`;
   }
-  start({ url: "data/home.json", render, tick: renderStatus, resize: (d) => { renderTrends(d); renderDetail(d, current(d), itemOf(d, current(d))); } });
+  start({ url: "data/home.json", render, tick: renderStatus, resize: (d) => { renderTrends(d); if (ADVICE) renderDetail(d, current(d), itemOf(d, current(d))); } });
 })();

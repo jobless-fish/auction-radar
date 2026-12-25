@@ -182,10 +182,20 @@ def data_health(out):
 def test_orders_shown_again(monkeypatch):
     """발주를 다시 드러내면 탭과 첫 화면의 두 단계, 해설의 초안 자리가 돌아온다."""
     monkeypatch.setattr(site, "SHOW_ORDERS", True)
+    monkeypatch.setattr(site, "SHOW_ADVICE", True)
     for page in ("index.html", "prices.html", "forecast.html", "explain.html", "ops.html"):
         html = site.page_html(60, page)
         assert '<a href="orders.html">발주</a>' in html and "<!--" not in html
     assert 'id="s-order"' in site.page_html(60, "index.html") and 'id="x-stores"' in site.page_html(60, "explain.html")
+
+
+def test_advice_is_hidden_and_can_return(monkeypatch):
+    """첫 화면은 시장 동향만 보인다. 스위치를 켜면 '문제와 제안' 묶음이 돌아온다."""
+    html = site.page_html(60, "index.html")
+    assert html.count("data-view=") == 1 and "문제와 제안" not in html and "<!--" not in html and 'id="chart-fields"' in html
+    monkeypatch.setattr(site, "SHOW_ADVICE", True)
+    html = site.page_html(60, "index.html")
+    assert html.count("data-view=") == 2 and 'id="advice"' in html and "<!--" not in html
 
 
 def test_case_images():

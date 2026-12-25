@@ -86,6 +86,9 @@ def _moves(forecast: dict, signal: float) -> tuple[list[str], list[str]]:
     return up, down
 
 
+MENU_COST = "메뉴 원가 (가상)"  # 요약 칸 이름
+
+
 def glance(market: dict, orders: dict, forecast: dict, health: dict, show_orders: bool = True) -> list[dict]:
     """맨 위 요약 칸. level이 warn이면 눈에 띄게 그린다. show_orders가 꺼지면 발주 칸을 뺀다."""
     up, down, seen = market["spike_up"], market["spike_down"], market["compared"]
@@ -93,7 +96,7 @@ def glance(market: dict, orders: dict, forecast: dict, health: dict, show_orders
             "sub": f"{seen}품목 가운데" if seen else "오늘 견줄 값이 아직 없음"}]
     menus = orders["costs"].get("menus", [])
     hot = _menus(orders)
-    out.append({"label": "메뉴 원가 (가상)", "value": f"{len(hot)}/{len(menus)}개 오름" if menus else "-", "level": "warn" if hot else "",
+    out.append({"label": MENU_COST, "value": f"{len(hot)}/{len(menus)}개 오름" if menus else "-", "level": "warn" if hot else "",
                 "sub": f"원가율이 평소보다 {orders['rules']['cost_alert'] * 100:.0f}%p 넘게 오른 메뉴"})
     fu, fd = _moves(forecast, orders["rules"]["signal"])
     same = forecast["champion"]["model"] == "naive"
