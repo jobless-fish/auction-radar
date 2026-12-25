@@ -1,14 +1,16 @@
-"""경매가 아닌 고기 값: 닭·오리·계란(하루 한 번 발표)과 양고기 수입 단가(한 달에 한 번).
+"""경매가 아닌 고기 값: 닭·오리·계란(하루 한 번 발표)과 소고기·양고기 수입 단가(한 달에 한 번).
 
 닭·오리·계란 = 축산물품질평가원 가금산물 일일거래가격 (공공데이터포털 15073985).
 - 응답은 typeName(생체·도체·산지…)마다 한 줄이고, 규격·거래처별 값이 칸으로 나뉜다. 0은 그날 값이 없다는 뜻이라 버린다.
 - type 인자를 주어도 다른 종류가 섞여 오는 기능이 있어(2026-12-25 확인) 늘 typeName으로 가른다.
 - 단위는 명세에 없다. 평가원 다봄 화면과 같은 날 값을 맞춰 보고 정했다: 계란은 30개, 닭·오리는 1kg.
 
-양고기·염소고기 = 관세청 품목별 국가별 수출입실적 (15100475). HS 0204를 호주·뉴질랜드에서 들여온 금액(달러) ÷ 무게(kg).
+소고기·양고기·염소고기 = 관세청 품목별 국가별 수출입실적 (15100475). 들여온 금액(달러) ÷ 무게(kg).
+- 소고기는 HS 0201(냉장)·0202(냉동)이고 미국산과 호주산을 섞지 않는다. 양고기는 HS 0204이고 호주·뉴질랜드를 무게로 가중한다.
+- 나라와 냉장·냉동, 뼈 유무로만 나뉜다. 부위나 와규 같은 품종은 가를 수 없다.
 - 관세·운송·유통 비용이 붙기 전 값이라 식당이 사는 값과 다르다. 원으로 바꾸지 않고 달러 그대로 보인다.
 
-1주 전(양고기는 지난달)과 견준다. 고기 경매와 하루 호출 몫을 따로 세고, 한 자료가 실패해도 나머지는 받는다.
+1주 전(수입 단가는 한 달 전)과 견준다. 고기 경매와 하루 호출 몫을 따로 세고, 한 자료가 실패해도 나머지는 받는다.
 """
 
 from __future__ import annotations
@@ -34,8 +36,8 @@ SERIES_DAYS = 28
 SERIES_MONTHS = 24
 STALE_DAYS = 14  # 마지막 발표가 이보다 오래되면 보이지 않는다
 STALE_MONTH_DAYS = 100
-HS_SHEEP = "0204"
-COUNTRY = {"AU": "호주", "NZ": "뉴질랜드"}
+COUNTRY = {"US": "미국", "AU": "호주", "NZ": "뉴질랜드"}
+TRADES: tuple[tuple[str, str], ...] = (("0201", "US"), ("0201", "AU"), ("0202", "US"), ("0202", "AU"), ("0204", "AU"), ("0204", "NZ"))  # (HS 4자리, 나라)
 # (기능, type 인자)
 FEEDS: tuple[tuple[str, str], ...] = (("chicken", ""), ("chicken_farm", "1"), ("chicken_farm", "2"), ("native", ""), ("egg", "1"), ("egg", "2"), ("duck", "1"), ("duck", "2"))
 SHOP = (("mart", "대형마트"), ("franchise", "프랜차이즈"), ("agency", "대리점"))
@@ -51,12 +53,20 @@ DAILY: tuple[tuple, ...] = (
     ("q:egg", "계란 특란(XL)", "egg", "산지", ("special",), "30개", "산지", EGGS, "계란"),
     ("q:egg-wholesale", "계란 특란(XL) 도매", "egg", "도매", ("special",), "30개", "도매", EGGS, "계란"),
 )
-MONTHLY: tuple[tuple[str, str, str], ...] = (
-    ("020423", "양고기 뼈 없는 것 (냉장)", "양고기"), ("020422", "양고기 뼈 있는 것 (냉장)", "양고기"),
-    ("020443", "양고기 뼈 없는 것 (냉동)", "양고기"), ("020442", "양고기 뼈 있는 것 (냉동)", "양고기"), ("020450", "염소고기", "염소고기"),
-)
 PART_DAILY = "닭·오리·계란 · 하루 한 번 발표 (평소 칸은 1주 전 값)"
+PART_BEEF = "수입 소고기 단가 · 한 달에 한 번 (평소 칸은 한 달 전 값)"
 PART_MONTHLY = "양고기·염소고기 수입 단가 · 한 달에 한 번 (평소 칸은 한 달 전 값)"
+_BEEF = (("020130", "냉장, 뼈 없는 것"), ("020120", "냉장, 뼈 있는 것"), ("020230", "냉동, 뼈 없는 것"), ("020220", "냉동, 뼈 있는 것"))
+_LAMB = ("AU", "NZ")
+# (키, HS 6자리, 이름, 무게로 가중해 한 값으로 묶을 나라, 세부에 나란히 보일 나라, 갈래, 묶음 제목)
+MONTHLY: tuple[tuple, ...] = (
+    *((f"q:{hs}:{cc}", hs, f"{COUNTRY[cc]}산 소고기 ({name})", (cc,), ("US", "AU"), "수입 소고기", PART_BEEF) for cc in ("US", "AU") for hs, name in _BEEF),
+    ("q:020423", "020423", "양고기 뼈 없는 것 (냉장)", _LAMB, _LAMB, "양고기", PART_MONTHLY),
+    ("q:020422", "020422", "양고기 뼈 있는 것 (냉장)", _LAMB, _LAMB, "양고기", PART_MONTHLY),
+    ("q:020443", "020443", "양고기 뼈 없는 것 (냉동)", _LAMB, _LAMB, "양고기", PART_MONTHLY),
+    ("q:020442", "020442", "양고기 뼈 있는 것 (냉동)", _LAMB, _LAMB, "양고기", PART_MONTHLY),
+    ("q:020450", "020450", "염소고기", _LAMB, _LAMB, "염소고기", PART_MONTHLY),
+)
 
 
 def _ymd(raw: object) -> str | None:
@@ -92,10 +102,10 @@ class QuoteCollector:
         self._save(rows)
         return len(rows)
 
-    def _trade(self, cc: str, first: str, last: str) -> int:
+    def _trade(self, hs4: str, cc: str, first: str, last: str) -> int:
         """달·품목마다 금액과 무게를 더해 1kg 값을 낸다. '총계' 줄은 달이 없어 저절로 빠진다."""
         acc: dict[tuple[str, str], list[float]] = defaultdict(lambda: [0.0, 0.0])
-        for r in self.cl.fetch("trade", strtYymm=first[:7].replace("-", ""), endYymm=last[:7].replace("-", ""), hsSgn=HS_SHEEP, cntyCd=cc):
+        for r in self.cl.fetch("trade", strtYymm=first[:7].replace("-", ""), endYymm=last[:7].replace("-", ""), hsSgn=hs4, cntyCd=cc):
             y, _, m = str(r.get("year") or "").partition(".")
             usd, kg = num(r.get("impDlr")), num(r.get("impWgt"))
             if not (y.isdigit() and m.isdigit()) or not usd or not kg:
@@ -129,15 +139,15 @@ class QuoteCollector:
                 spans = [(shift_day(today, -min(b + CHUNK_DAYS, FILL_DAYS)), shift_day(today, -b)) for b in range(REFRESH_DAYS, FILL_DAYS, CHUNK_DAYS)]
                 if all(attempt(self._feed, api, type_, *sp) for sp in spans):
                     db.set_meta(self.conn, mark, today)
-        for cc in COUNTRY:
-            mark = f"quote_trade_{cc}"
+        for hs4, cc in TRADES:
+            mark = f"quote_trade_{hs4}_{cc}"
             last = db.get_meta(self.conn, mark)
             if last == today:
                 continue  # 한 달에 한 번 바뀌므로 하루 한 번이면 된다
             tried += 1
-            done = attempt(self._trade, cc, _month(today, 12), _month(today, 1))
+            done = attempt(self._trade, hs4, cc, _month(today, 12), _month(today, 1))
             if done and last is None:
-                done = attempt(self._trade, cc, _month(today, 24), _month(today, 13))
+                done = attempt(self._trade, hs4, cc, _month(today, 24), _month(today, 13))
             if done:
                 db.set_meta(self.conn, mark, today)
         if fails and len(fails) >= tried:
@@ -197,10 +207,10 @@ def snapshot(conn: sqlite3.Connection, now: int) -> dict:
         size = dict(SIZES).get(lead) if src == "chicken_farm" else None
         items.append(_item(key, label, by_day, ago, "ww1", basis=basis, se=f"{se} · {size}" if size else se, group=group, part=PART_DAILY, others=others,
                            series=[{"d": d, "p": _r(p), "src": "quote", "n": 1} for d, p in sorted(by_day.items())][-SERIES_DAYS:]))
-    for hs, label, group in MONTHLY:
+    for key, hs, label, mix, show, group, part in MONTHLY:
         usd: dict[str, float] = defaultdict(float)
         wt: dict[str, float] = defaultdict(float)
-        for cc in COUNTRY:
+        for cc in mix:
             for d, w in kg.get((cc, hs), {}).items():
                 usd[d] += val["trade", cc, hs][d] * w
                 wt[d] += w
@@ -210,12 +220,12 @@ def snapshot(conn: sqlite3.Connection, now: int) -> dict:
         day = max(by_day)
         last = _month(day, 1)
         others = []
-        for cc, name in COUNTRY.items():
+        for cc in show:
             o = val.get(("trade", cc, hs), {})
             if day in o:
-                others.append({"se": f"{name} ({kg[cc, hs][day] / 1000:,.0f}톤)", "price": _r(o[day], 2), "basis": "kg", "change": round(o[day] / o[last] - 1, 4) if o.get(last) else None})
-        it = _item(f"q:{hs}", label, by_day, {"dd1": None, "ww1": None, "mm1": by_day.get(last), "yy1": by_day.get(_month(day, 12))}, "mm1", basis="kg", cur="달러", monthly=True,
-                   se="호주·뉴질랜드 수입", group=group, part=PART_MONTHLY, others=others,
+                others.append({"se": f"{COUNTRY[cc]} ({kg[cc, hs][day] / 1000:,.0f}톤)", "price": _r(o[day], 2), "basis": "kg", "change": round(o[day] / o[last] - 1, 4) if o.get(last) else None})
+        it = _item(key, label, by_day, {"dd1": None, "ww1": None, "mm1": by_day.get(last), "yy1": by_day.get(_month(day, 12))}, "mm1", basis="kg", cur="달러", monthly=True,
+                   se=f"{'·'.join(COUNTRY[c] for c in mix)} 수입", group=group, part=part, others=others,
                    series=[{"d": d, "p": _r(p, 2), "src": "trade", "n": 1} for d, p in sorted(by_day.items())][-SERIES_MONTHS:])
         it["today"]["price"] = _r(by_day[day], 2)
         it["ago"] = {k: _r(v, 2) for k, v in it["ago"].items()}

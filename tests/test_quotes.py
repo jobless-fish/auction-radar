@@ -42,12 +42,12 @@ class Feeds:
             return ekape_xml([], "30", "SERVICE_KEY_IS_NOT_REGISTERED_ERROR")
         if name != "getNitemtradeList":
             return ekape_xml(self.rows(name, q))
-        assert q["hsSgn"] == "0204" and int(q["endYymm"]) - int(q["strtYymm"]) < 100  # 한 번에 1년까지
+        assert (q["hsSgn"], q["cntyCd"]) in quotes.TRADES and int(q["endYymm"]) - int(q["strtYymm"]) < 100  # 한 번에 1년까지
         kg = "300" if q["cntyCd"] == "AU" else "100"
         out = [{"year": "총계", "hsCd": "-", "impDlr": "9", "impWgt": "9"}]
         for m, usd in (("2026.10", 10), ("2026.11", 12 if q["cntyCd"] == "AU" else 8)):
             if q["strtYymm"] <= m.replace(".", "") <= q["endYymm"]:
-                out += [{"year": m, "hsCd": "020442", "impDlr": str(usd * int(kg)), "impWgt": kg}]
+                out += [{"year": m, "hsCd": {"0204": "020442", "0201": "020130"}.get(q["hsSgn"], "020230"), "impDlr": str(usd * int(kg)), "impWgt": kg}]
         return ekape_xml(out)
 
 
@@ -82,6 +82,15 @@ def test_import_price_is_weighted_and_against_last_month(conn, settings, clock, 
     assert [(o["se"], o["change"]) for o in it["others"]] == [("호주 (0톤)", 0.2), ("뉴질랜드 (0톤)", -0.2)]
 
 
+def test_imported_beef_is_kept_apart_by_country(conn, settings, clock, feeds):
+    collector(conn, settings, clock, feeds).quotes.poll()
+    got = {i["key"]: i for i in quotes.snapshot(conn, int(clock.t))["items"] if i["group"] == "수입 소고기"}
+    assert set(got) == {"q:020130:US", "q:020130:AU", "q:020230:US", "q:020230:AU"}
+    us, au = got["q:020130:US"], got["q:020130:AU"]
+    assert (us["label"], us["today"]["price"], au["today"]["price"]) == ("미국산 소고기 (냉장, 뼈 없는 것)", 8, 12)
+    assert [o["price"] for o in us["others"]] == [8, 12] and us["cur"] == "달러"
+
+
 def test_history_is_filled_once(conn, settings, clock, feeds):
     col = collector(conn, settings, clock, feeds)
     col.quotes.poll()
@@ -108,7 +117,8 @@ def test_one_refused_feed_does_not_stop_the_rest(conn, settings, clock, feeds):
 
 def test_old_values_are_hidden(conn, settings, clock, feeds):
     collector(conn, settings, clock, feeds).quotes.poll()
-    assert [i["key"] for i in quotes.snapshot(conn, int(clock.t) + 30 * 86400)["items"]] == ["q:020442"]
+    assert [i["key"] for i in quotes.snapshot(conn, int(clock.t) + 30 * 86400)["items"] if i["group"] == "양고기"] == ["q:020442"]
+    assert all(i["monthly"] for i in quotes.snapshot(conn, int(clock.t) + 30 * 86400)["items"])
     assert quotes.snapshot(conn, int(clock.t) + 200 * 86400) == {"day": None, "month": None, "items": []}
 
 
