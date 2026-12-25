@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import math
+import re
 import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -78,6 +79,7 @@ MIN_SIGMA_DIFFS = 5  # σ를 낼 최소 날짜 간 변화 수
 OUTLIER = 5.0
 FLOW_BUCKET_S = 900  # 오늘 흐름: 15분 단위
 TOP_MARKETS = 8
+TOP_ORIGINS = 10  # 물량이 많은 산지 수. 나머지는 한 줄로 합친다
 FULL_SHARE = 0.70  # 그날 행 수가 평소의 이만큼은 돼야 '다 모인 날'
 USABLE_SHARE = 0.30  # 이만큼도 안 모인 출처는 값을 내지 않는다
 COVER_MIN_ROWS = 1000  # 평소 행 수가 이보다 적으면 모인 정도를 따지지 않는다
@@ -113,6 +115,7 @@ class Point:
     base: float  # 기준 단위 물량
     market: str = ""
     at: int | None = None
+    origin: str = ""
 
 
 def _pack(unit_nm: str | None, unit_qty: float | None) -> tuple[str, float] | None:
@@ -120,6 +123,49 @@ def _pack(unit_nm: str | None, unit_qty: float | None) -> tuple[str, float] | No
     if b is None or not unit_qty or unit_qty <= 0:
         return None
     return b[0], unit_qty * b[1]
+
+
+PROVINCES = {"서울": "서울", "부산": "부산", "대구": "대구", "인천": "인천", "광주": "광주", "대전": "대전", "울산": "울산", "세종": "세종",
+             "경기": "경기", "강원": "강원", "충청북": "충북", "충북": "충북", "충청남": "충남", "충남": "충남", "전라북": "전북", "전북": "전북",
+             "전라남": "전남", "전남": "전남", "경상북": "경북", "경북": "경북", "경상남": "경남", "경남": "경남", "제주": "제주"}
+PROVINCE = re.compile(rf"({'|'.join(PROVINCES)})(특별자치도|특별자치시|특별시|광역시|도|시)?")
+NO_ORIGIN = "산지 모름"
+
+
+@lru_cache(maxsize=8192)
+def origin_of(raw: str | None) -> str:
+    """산지 이름 → '전남 해남'처럼 시·도와 시·군·구까지만. 시·도로 시작하지 않는 이름(수입국 등)은 그대로 둔다."""
+    parts = (raw or "").replace(",", " ").split()
+    if not parts:
+        return NO_ORIGIN
+    m = PROVINCE.fullmatch(parts[0])
+    if not m:
+        return " ".join(parts)
+    town = parts[1] if len(parts) > 1 else ""
+    if len(town) > 2 and town[-1] in "시군":  # '해남군'과 '해남'을 한 곳으로 센다
+        town = town[:-1]
+    return f"{PROVINCES[m[1]]} {town}".strip()
+
+
+def by_origin(pts: list[Point], total: float) -> list[dict]:
+    """오늘 낙찰을 산지별로: 물량이 많은 순. 남는 산지는 '그 밖 N곳'으로, 이름이 없는 것은 맨 뒤에 둔다."""
+    acc: dict[str, list[float]] = defaultdict(lambda: [0.0, 0.0, 0])
+    for p in pts:
+        c = acc[p.origin or NO_ORIGIN]
+        c[0] += p.amount
+        c[1] += p.base
+        c[2] += 1
+    none = acc.pop(NO_ORIGIN, None)
+    rows = sorted(acc.items(), key=lambda kv: (-kv[1][1], kv[0]))
+    rest = rows[TOP_ORIGINS:]
+    rows = rows[:TOP_ORIGINS]
+    if len(rest) == 1:
+        rows += rest
+    elif rest:
+        rows.append((f"그 밖 {len(rest)}곳", [sum(c[i] for _, c in rest) for i in range(3)]))
+    if none:
+        rows.append((NO_ORIGIN, none))
+    return [{"name": name, "p": _r(_wavg(a, b)), "n": n, "share": round(b / total, 4) if total else None} for name, (a, b, n) in rows]
 
 
 def trade_point(r: sqlite3.Row) -> Point | None:
@@ -132,7 +178,7 @@ def trade_point(r: sqlite3.Row) -> Point | None:
     basis, per = pk
     q = r["qty"] if r["qty"] and r["qty"] > 0 else 1.0
     return Point(r["lclsf_nm"] or "", r["mclsf_nm"] or "", r["sclsf_nm"] or "", basis, price / per, price * q, per * q,
-                 r["market_nm"] or "", r["scsbd_at"])
+                 r["market_nm"] or "", r["scsbd_at"], origin_of(r["origin_nm"]))
 
 
 def settle_point(r: sqlite3.Row) -> Point | None:
@@ -169,7 +215,7 @@ def drop_outliers(points: list[Point]) -> tuple[list[Point], int]:
 
 
 # ---- 지난 날 집계 -----------------------------------------------------------
-TRADE_SQL = ("SELECT lclsf_nm, mclsf_nm, sclsf_nm, market_nm, scsbd_at, price, qty, unit_qty, unit_nm "
+TRADE_SQL = ("SELECT lclsf_nm, mclsf_nm, sclsf_nm, market_nm, origin_nm, scsbd_at, price, qty, unit_qty, unit_nm "
              "FROM trades WHERE trd_date = ?")
 SETTLE_SQL = "SELECT lclsf_nm, mclsf_nm, sclsf_nm, totprc, avgprc, unit_qty, unit_nm FROM settlements WHERE trd_date = ?"
 
@@ -479,7 +525,7 @@ def snapshot(conn: sqlite3.Connection, now: int, keep: dict | None = None) -> di
 
         pts = live_by[key].get(basis, [])
         today_d = None
-        flow, markets = [], []
+        flow, markets, origins = [], [], []
         if pts:
             amt = sum(p.amount for p in pts)
             base = sum(p.base for p in pts)
@@ -503,6 +549,7 @@ def snapshot(conn: sqlite3.Connection, now: int, keep: dict | None = None) -> di
                 c[2] += 1
             for name, (a, b, n) in sorted(mk.items(), key=lambda kv: -kv[1][1])[:TOP_MARKETS]:
                 markets.append({"name": name, "p": _r(_wavg(a, b)), "n": n, "share": round(b / base, 4) if base else None})
+            origins = by_origin(pts, base)
             series.append({"d": cur, "p": today_d["price"], "src": "live", "n": len(pts)})
 
         change = None
@@ -513,7 +560,7 @@ def snapshot(conn: sqlite3.Connection, now: int, keep: dict | None = None) -> di
         return {"key": key, "label": label, "watch": watch, "group": lclsf.get(key) or "", "field": field, "mid": mid, "basis": basis,
                 "volume": volume(h, per_day, cur, today_d["base"], done) if today_d else None,
                 "today": today_d, "usual": usual, "change": change, "sigma": _r(sigma, 4), "level": level,
-                "series": series, "flow": flow, "markets": markets, "check": check}
+                "series": series, "flow": flow, "markets": markets, "origins": origins, "check": check}
 
     items = [build(f"w:{label}") for label, _, _ in WATCH]
     # 오늘이나 평소를 재는 날들에 한 번이라도 거래된 품목은 모두 보인다. 거래가 많은 순

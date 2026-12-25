@@ -57,7 +57,7 @@ ADMIN_SWAPS = (
 CASE_IMAGES = tuple(f"case-{n}.webp" for n in ("order", "biz", "growth", "md", "report", "ship"))  # ? 창의 그림
 STATIC_FILES = (*CASE_IMAGES, "common.js", "cases.js", "home.js", "ops.js", "prices.js", "forecast.js", "orders.js", "explain.js", "style.css")
 
-DETAIL = ("flow", "markets", "check", "survey")  # 품목을 눌러야 보이는 값. 목록 파일에서 빼 가볍게 둔다
+DETAIL = ("flow", "markets", "origins", "check", "survey")  # 품목을 눌러야 보이는 값. 목록 파일에서 빼 가볍게 둔다
 
 
 def split_items(items: list[dict]) -> tuple[list[dict], dict[str, dict]]:

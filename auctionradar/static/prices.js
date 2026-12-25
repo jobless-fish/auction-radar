@@ -23,7 +23,7 @@
   let group = "veg";
   let sortBy = "mid"; // mid: 종류별로 묶고 거래 많은 순, change: 비싸진 순, n: 낙찰 많은 순
   let query = "";
-  let detail = null; // 누른 품목의 세부 {key, generated_at, flow, markets, check, survey} (data/item/*.json)
+  let detail = null; // 누른 품목의 세부 {key, generated_at, flow, markets, origins, check, survey} (data/item/*.json)
   let selected = null;
   let data = null;
 
@@ -386,6 +386,16 @@
       list.flatMap((s) => s.rows.map((r, i) => [i ? "" : `${s.label}${s.grade && !s.label.endsWith(s.grade) ? ` ${s.grade}` : ""}`, r.se, `${won(r.price)}${per(r.basis)}`, changeEl(r.change, data.method.move)])));
   }
 
+  function renderOrigins(d, it) {
+    const list = it.origins || []; // 고기와 조사가격에는 산지가 없다
+    $("d-origins").hidden = !list.length;
+    if (!list.length) return;
+    const few = d.method.min_trades;
+    table($("tbl-origins"), ["산지", { t: "평균", num: 1 }, { t: "오늘 평균 대비", num: 1 }, { t: "낙찰", num: 1 }, { t: "물량 비중", num: 1, cls: "hide-sm" }],
+      list.map((o) => [o.name, won(o.p), o.n < few ? el("span", "muted", "낙찰 적음") : changeEl(it.today && it.today.price ? o.p / it.today.price - 1 : null), n(o.n),
+        o.share === null ? "-" : `${(o.share * 100).toFixed(1)}%`]));
+  }
+
   function renderDetail(d) {
     let it = allItems(d).find((i) => i.key === selected);
     if (!it) return;
@@ -394,9 +404,10 @@
       const have = detail && detail.key === it.key ? detail : null;
       if (!have || have.at !== d.generated_at) askDetail(d, it);
       if (!have || have.failed) note = have ? "세부 자료를 읽지 못했습니다" : "불러오는 중";
-      it = { ...it, flow: [], markets: [], check: null, ...(have && !have.failed ? have : {}) };
+      it = { ...it, flow: [], markets: [], origins: [], check: null, ...(have && !have.failed ? have : {}) };
     }
     renderAuctionSurvey(it);
+    renderOrigins(d, it);
     const sv = isSurvey(it);
     const meat = it.kind === "auction";
     $("d-survey").hidden = !sv;

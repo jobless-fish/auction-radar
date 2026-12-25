@@ -160,6 +160,26 @@ def test_every_traded_item_is_listed(conn):
     assert d["summary"]["items"] == 41
 
 
+def test_origin_names_are_grouped_by_town():
+    same = ("전라남도 해남군 산이면", "전남 해남", "전남 해남군", " 전라남도  해남군 ")
+    assert {prices.origin_of(x) for x in same} == {"전남 해남"}
+    assert prices.origin_of("제주특별자치도 서귀포시") == "제주 서귀포" and prices.origin_of("강원특별자치도 평창군") == "강원 평창"
+    assert prices.origin_of("대구광역시 군위군") == "대구 군위" and prices.origin_of("경기도") == "경기" and prices.origin_of("서울 중구") == "서울 중구"
+    assert prices.origin_of("미국") == "미국" and prices.origin_of("상주시") == "상주시" and prices.origin_of("부산물 가공") == "부산물 가공"
+    assert prices.origin_of("") == prices.origin_of(None) == prices.NO_ORIGIN
+
+
+def test_origins_are_weighted_and_the_rest_is_folded(conn):
+    rows = [rt(0, price=10000), rt(1, price=20000, qty="30")] + [rt(10 + k, price=5000, qty="1") for k in range(13)]
+    for r, name in zip(rows, ["전라남도 해남군", "전남 해남"] + [f"경북 가상{k:02d}군" for k in range(12)] + [""]):
+        r["plor_nm"] = name
+    db.insert_trades(conn, rows, NOW, "initial")
+    o = next(i for i in snapshot(conn, NOW)["items"] if i["key"] == "w:배추")["origins"]
+    assert o[0]["name"] == "전남 해남" and o[0]["n"] == 2 and o[0]["p"] == 1750  # 물량(10·30상자)으로 가중
+    assert len(o) == prices.TOP_ORIGINS + 2 and o[-2]["name"] == "그 밖 3곳" and o[-2]["n"] == 3 and o[-1]["name"] == prices.NO_ORIGIN
+    assert sum(x["n"] for x in o) == len(rows) and sum(x["share"] for x in o) == pytest.approx(1, abs=0.001)
+
+
 def test_place_puts_unknown_groups_in_etc():
     assert prices.place("엽경채류") == ("veg", "잎채소") and prices.place("과실류") == ("fruit", "나무 과일")
     assert prices.place("산채류") == ("veg", "산나물") and prices.place("약용작물류") == ("etc", "약용작물류") and prices.place("") == ("etc", "분류 없음")

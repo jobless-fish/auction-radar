@@ -115,7 +115,7 @@ def test_export_and_swap(fake, conn, settings, clock, tmp_path):
     assert all("flow" not in i and "markets" not in i for i in pr["items"])  # 목록은 가볍게, 세부는 품목마다 따로
     cab = next(i for i in pr["items"] if i["key"] == "w:배추")
     one = json.loads((out / "data" / "item" / f"{cab['id']}.json").read_text())
-    assert one["key"] == "w:배추" and one["generated_at"] == pr["generated_at"] and one["flow"] and one["markets"]
+    assert one["key"] == "w:배추" and one["generated_at"] == pr["generated_at"] and one["flow"] and one["markets"] and one["origins"][0]["name"] == "전남 해남"
     assert len(list((out / "data" / "item").iterdir())) == len(pr["items"])
     assert info["day"] == "2026-12-16" and info["forecast_base"] == "2026-12-16"  # 수집 루프의 예측 작업이 낸 것
     fc = json.loads((out / "data" / "forecast.json").read_text())
