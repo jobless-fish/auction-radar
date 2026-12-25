@@ -59,12 +59,11 @@ def test_price_is_amount_over_weight_of_sashimi_fish(conn, settings, clock, port
     col = collector(conn, replace(settings, landing_fill_per_poll=20), clock, port)
     col.landing.poll()
     got = {i["name"]: i for i in landing.snapshot(conn, int(clock.t))["items"]}
-    assert set(got) == {"넙치", "참돔"}  # 대게·기타·선어는 뺀다
+    assert set(got) == {"넙치"}  # 대게·기타·선어와 하루 한 건뿐인 참돔은 뺀다
     f = got["넙치"]
     assert (f["today"], f["kg"]) == ({"price": 26181.8, "n": 6}, 11)  # (2만×10 + 4만) ÷ 11 × 1.2. 한 건에 500만 원은 무게를 잘못 적은 것
     assert (f["ago"]["usual"], f["change"], f["level"], f["vs"]) == (21818.2, 0.2, "spike_up", "usual")
     assert [o["se"] for o in f["others"]] == ["가상수협 (5건)", "나라수협 (1건)"]
-    assert got["참돔"]["level"] == "no_usual"  # 하루 한 건뿐이면 평소도 판정도 내지 않는다
 
 
 def test_settled_days_are_not_asked_again(conn, settings, clock, port):

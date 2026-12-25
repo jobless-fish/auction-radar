@@ -144,6 +144,11 @@ class QuoteCollector:
         self._save([(day, "trade", cc, hs, usd / kg, kg) for (day, hs), (usd, kg) in acc.items()])
         return len(acc)
 
+    def behind(self) -> bool:
+        """한 번도 받지 않은 자료가 있는지(새 버전에서 자료가 늘었을 때)."""
+        have = {r[0] for r in self.conn.execute("SELECT DISTINCT src FROM quotes")}
+        return any(t not in have for t in TABLES) or any(db.get_meta(self.conn, f"quote_trade_{h}_{c}") is None for h, c in TRADES)
+
     def poll(self) -> str:
         today = kst_day(self._now())
         n, fails = 0, []

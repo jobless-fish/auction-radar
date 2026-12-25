@@ -145,3 +145,12 @@ def test_runs_with_its_own_budget(conn, settings, clock, feeds):
     api = {a["api"]: a for a in ops_snapshot(conn, int(clock.t), s)["apis"]}
     assert (api["quote"]["calls"], api["quote"]["budget"]) == (5, 5)
     assert _param_text("quote.trade", '{"strtYymm": "202601", "endYymm": "202612", "cntyCd": "AU"}') == "202601~202612 · AU"
+
+
+def test_new_source_is_fetched_right_after_an_update(conn, settings, clock, feeds):
+    Runner(conn, collector(conn, settings, clock, feeds), settings, now=clock).step()
+    due = lambda: next(j for j in Runner(conn, collector(conn, settings, clock, feeds), settings, now=clock).jobs if j.name == "quotes").next_at  # noqa: E731
+    clock.t += 60
+    assert due() > clock.t  # 다시 켜도 일정은 그대로 이어 간다
+    conn.execute("DELETE FROM meta WHERE k LIKE 'quote_trade_0201%'")
+    assert due() == 0

@@ -146,6 +146,8 @@ class Runner:
             job.streak = int(o.get("streak") or 0)
             if not job.streak:
                 job.next_at = float(o.get("next_at") or 0)
+            if job.name == "quotes" and self.col and self.col.quotes and self.col.quotes.behind():
+                job.next_at = 0.0  # 새로 더한 자료를 다음 차례까지 기다리지 않는다
 
     # ---- 하루 몫 나눠 쓰기 ----------------------------------------------------
     def _budget(self, api: str) -> int:

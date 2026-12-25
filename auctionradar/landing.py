@@ -20,7 +20,7 @@ from .api import ApiError
 from .config import Settings
 from .db import num
 from .ekape import EkapeClient
-from .prices import _r, classify
+from .prices import _r, _sigma, classify
 from .timeutil import KST, kst_day, shift_day
 
 PAGE_ROWS = 100
@@ -36,7 +36,7 @@ OUTLIER = 5  # 그날 가운데 값의 5배를 넘거나 5분의 1이 안 되는
 TOP_PLACES = 6
 RAW = re.compile(r"넙치|볼락|돔|방어|농어|숭어|민어|가자미|도다리|쥐치|능성어|쏨뱅이|붕장어|갯장어|전복|낙지|문어|오징어|꼴뚜기|우렁쉥이|해삼|개불")
 PART = "산지 위판가(활어) · 전국 수협 위판장에서 처음 팔린 값 (평소 칸은 최근 7일 가운데 값)"
-HOW = "수협 위판장에서 어민이 처음 판 값이고 도매시장 값이 아닙니다. 운송·유통 비용이 붙기 전입니다"
+HOW = "수협 위판장에서 어민이 처음 판 값이고 도매시장 값이 아닙니다. 운송·유통 비용이 붙기 전이고, 파는 곳과 크기가 날마다 달라 도매 값보다 크게 흔들립니다"
 
 
 def is_raw(name: str, state: str) -> bool:
@@ -127,7 +127,9 @@ def snapshot(conn: sqlite3.Connection, now: int) -> dict:
         cnt = {d: sum(r["n"] for r in p.values()) for d, p in days.items()}
         price = {d: sum(r["amount"] for r in p.values()) / kg[d] for d, p in days.items()}
         enough = [d for d in days if cnt[d] >= prices.MIN_TODAY_TRADES]
-        day = max(enough or days)  # 이른 아침 한두 건으로 값을 바꾸지 않는다
+        if not enough:
+            continue  # 하루에 몇 건씩만 팔린 어종은 시세라고 하기 어렵다
+        day = max(enough)  # 이른 아침 한두 건으로 값을 바꾸지 않는다
         if day < shift_day(today, -STALE_DAYS):
             continue
         base = [price[d] for d in enough if shift_day(day, -USUAL_WITHIN) <= d < day][-USUAL_DAYS:]
@@ -146,7 +148,7 @@ def snapshot(conn: sqlite3.Connection, now: int) -> dict:
             "part": PART, "how": HOW, "term": "위판 평균", "by": "위판이 많은 조합", "by_vs": "1주 전보다", "se": "산지", "date": day, "vs": "usual",
             "today": {"price": _r(price[day]), "n": cnt[day]}, "kg": _r(kg[day]),
             "ago": {"usual": _r(usual), "dd1": _r(price[max(before)]) if before else None, "ww1": _r(price.get(week)), "mm1": _r(price.get(shift_day(day, -28))), "yy1": None},
-            "change": change, "level": classify(cnt[day], change, None, True, usual is not None), "others": others,
+            "change": change, "level": classify(cnt[day], change, _sigma([price[d] for d in sorted(enough)][-SERIES_DAYS:]), True, usual is not None), "others": others,
             "series": [{"d": d, "p": _r(price[d]), "src": "landing", "n": cnt[d]} for d in sorted(enough)][-SERIES_DAYS:],
         })
     items.sort(key=lambda i: -(i["kg"] or 0))
