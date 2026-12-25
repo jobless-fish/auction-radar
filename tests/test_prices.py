@@ -209,15 +209,17 @@ def test_seafood_is_split_by_state(conn):
                    "기타 두류": ("etc", "곡물·콩", 300), "기타 과실류": ("fruit", "나무 과일", 400)}
 
 
-def test_live_fish_are_gathered_as_sashimi(conn):
-    rows = [rt(i, m=m, s=m, price=20000) for i, m in enumerate(["넙치", "넙치", "아귀", "장어", "우렁쉥이"])]
-    for r, l in zip(rows, ["활 해면어류", "신선 해면어류", "활 해면어류", "활 내수면어류", "활 해면기타"]):
+def test_live_fish_are_split_by_kind_as_sashimi(conn):
+    kinds = [("넙치", "넙치", "활 해면어류"), ("넙치", "넙치", "신선 해면어류"), ("아귀", "아귀", "활 해면어류"), ("장어", "뱀장어", "활 내수면어류"),
+             ("전갱이", "방어", "활 해면어류"), ("방어", "부시리", "활 해면어류"), ("전갱이", "부시리", "활 해면어류"),
+             ("방어", "방어(수입)", "활 해면어류"), ("돔", "기타", "활 해면어류"), ("우렁쉥이", "", "활 해면기타")]
+    rows = [rt(i, m=m, s=s, price=20000) for i, (m, s, _) in enumerate(kinds)]
+    for r, (*_, l) in zip(rows, kinds):
         r["gds_lclsf_nm"] = l
     db.insert_trades(conn, rows, NOW, "initial")
-    got = {i["label"]: (i["field"], i["mid"]) for i in snapshot(conn, NOW)["items"] if i["today"]}
-    assert next(i for i in snapshot(conn, NOW)["items"] if i["label"] == "넙치(활)")["kinds"] == ["넙치"]
-    assert got == {"넙치(활)": ("fish", "횟감"), "우렁쉥이(활)": ("fish", "횟감"), "넙치(신선)": ("fish", "생선"),
-                   "아귀(활)": ("fish", "생선"), "장어(활)": ("fish", "민물고기")}
+    got = {i["label"]: (i["mid"], i["today"]["n"]) for i in snapshot(conn, NOW)["items"] if i["today"]}
+    assert got == {"넙치(활)": ("횟감", 1), "방어(활)": ("횟감", 1), "부시리(활)": ("횟감", 2), "방어(수입·활)": ("횟감", 1), "기타 돔(활)": ("횟감", 1),
+                   "우렁쉥이(활)": ("횟감", 1), "넙치(신선)": ("생선", 1), "아귀(활)": ("생선", 1), "장어(활)": ("민물고기", 1)}
 
 
 def test_thin_today_with_usual(conn):

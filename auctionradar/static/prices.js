@@ -42,10 +42,10 @@
   const midName = (i) => (i.mid === RAW ? "횟감(활어) · 전국 공영도매시장 경매" : isSurvey(i) ? `${i.field === "etc" ? i.mid : i.field ? "경매에 없는 품목" : "조사가격"} · 하루 한 번 조사 (평소 칸은 1주 전 값)`
     : i.today ? i.mid : "이날 낙찰이 없는 품목 (평소 값만)");
   // 자료에 적힌 이름과 흔히 부르는 이름. 앞 줄은 같은 품목이라 이름 옆에 보이고, 뒷줄은 찾기에만 쓴다
-  const ALSO = { 넙치: "광어", 우렁쉥이: "멍게", 다랑어: "참치", 고막: "꼬막", 아귀: "아구", 쭈꾸미: "주꾸미" };
-  const FIND = { 볼락: "우럭", 돔: "도미 참돔 감성돔", 전갱이: "아지", 바리: "능성어 다금바리", 가자미: "도다리" };
+  const ALSO = { 넙치: "광어", 조피볼락: "우럭", 우렁쉥이: "멍게", 다랑어: "참치", 고막: "꼬막", 아귀: "아구", 쭈꾸미: "주꾸미" };
+  const FIND = { 참돔: "도미", 감성돔: "도미", 돌돔: "도미", 전갱이: "아지" };
   const baseName = (i) => (i.field === "fish" && !isSurvey(i) ? i.label.split("(")[0] : "");
-  const callNames = (i) => `${i.label} ${ALSO[baseName(i)] || ""} ${FIND[baseName(i)] || ""} ${i.mid === RAW ? `횟감 ${(i.kinds || []).join(" ")}` : ""}`.split(" ").map(plain);
+  const callNames = (i) => `${i.label} ${ALSO[baseName(i)] || ""} ${FIND[baseName(i)] || ""} ${i.mid === RAW ? "횟감" : ""}`.split(" ").map(plain);
   const plain = (s) => s.toLowerCase().replace(/\s/g, "");
   const dayOf = (d, item) => (item.kind === "auction" ? d.food.meat.day : d.day);
 
@@ -423,7 +423,7 @@
     const t = it.today;
     $("d-title").textContent = it.label;
     $("d-level").replaceChildren(badge(it, d.method));
-    $("d-sub").textContent = `${it.group ? `${it.group} · ` : ""}${per(it.basis)} · ${day.date ? `거래일 ${md(day.date)} (${day.state})` : "거래일 없음"} ${t && t.first_at ? ` · 낙찰 ${hm(t.first_at)}~${hm(t.last_at)}` : ""} · ${meat ? "부위가 아닌 지육 값" : "오늘 값은 낙찰 원본으로 계산한 잠정 값"}${it.kinds && it.kinds.some((k) => k !== baseName(it)) ? ` · 함께 묶인 종류: ${it.kinds.join(", ")}` : ""}`;
+    $("d-sub").textContent = `${it.group ? `${it.group} · ` : ""}${per(it.basis)} · ${day.date ? `거래일 ${md(day.date)} (${day.state})` : "거래일 없음"} ${t && t.first_at ? ` · 낙찰 ${hm(t.first_at)}~${hm(t.last_at)}` : ""} · ${meat ? "부위가 아닌 지육 값" : "오늘 값은 낙찰 원본으로 계산한 잠정 값"}`;
     $("d-flow-unit").textContent = `${per(it.basis)} · ${d.method.bucket_min}분 단위`;
     $("d-trend-unit").textContent = `${per(it.basis)} · ${meat ? "무게로 가중한 평균" : "지난 날은 정산정보 우선"}`;
     $("d-nums").replaceChildren(
