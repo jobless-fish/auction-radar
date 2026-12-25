@@ -810,8 +810,6 @@ main[data-mode="pane"] .intro.scroll { flex: 1; min-height: 0; }
 }
 /* 긴 이름은 줄을 바꿔 표가 옆으로 넘치지 않게 한다 */
 .tbl.price .item { white-space: normal; word-break: keep-all; }
-.tbl.price .item .unit { white-space: nowrap; }
-@media (min-width: 1101px) and (max-width: 1240px) { .tbl.price .item .unit { white-space: normal; } }
 @media (min-width: 1101px) and (max-width: 1279px) {
   .tbl.price .item { overflow-wrap: anywhere; }
   .tbl.price .spark { width: 56px; }
