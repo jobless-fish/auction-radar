@@ -805,10 +805,17 @@ main[data-mode="pane"] .intro.scroll { flex: 1; min-height: 0; }
   #glance .kpi .value { font-size: 14px; }
   .foot { padding-bottom: 4px; }
 }
+/* 긴 이름은 줄을 바꿔 표가 옆으로 넘치지 않게 한다 */
+.tbl.price .item { white-space: normal; word-break: keep-all; }
+.tbl.price .item .unit { white-space: nowrap; }
+@media (min-width: 1101px) and (max-width: 1279px) {
+  .tbl.price .item { overflow-wrap: anywhere; }
+  .tbl.price .spark { width: 56px; }
+}
 /* 휴대폰: 평소 값은 세부에서 보고, 표에는 값·변화·판정이 잘리지 않게 둔다 */
 @media (max-width: 560px) {
   .tbl.price .hide-xs { display: none; }
   .tbl.price .item { white-space: normal; overflow-wrap: anywhere; }
-  .tbl.price .item .unit { display: block; margin-left: 0; }
+  .tbl.price .item .unit { display: block; margin-left: 0; white-space: normal; }
   .tbl.price tr.part td { white-space: normal; }
 }
