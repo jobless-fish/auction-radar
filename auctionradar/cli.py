@@ -19,6 +19,7 @@ from .runner import Runner, load_status
 from .site import export_site, publish_site
 from .probe import PROBE_RETRY_WAITS_S, PROBE_TIMEOUT_S, ProbeStopped, Progress, run_probe
 from .probe_food import run_probe_food
+from .probe_more import MoreClient, run_probe_more
 from .timeutil import kst_day, kst_iso, valid_day
 
 log = logging.getLogger("auction-radar")
@@ -240,6 +241,19 @@ def cmd_explain(conn, a, now: int, client=None) -> int:
     return 0
 
 
+def cmd_probe_more(s, *, transport, now) -> int:
+    key, _ = _key(interactive=True)
+    if not key:
+        print(f"인증키가 없습니다. 환경변수 {KEY_ENV}에 넣어 주세요 (서버에서는 deploy/probe-food.sh probe-more).", file=sys.stderr)
+        return 2
+    cl = MoreClient(key, user_agent=s.user_agent, transport=transport)
+    del key
+    try:
+        return run_probe_more(cl, now=now())
+    finally:
+        cl.close()
+
+
 def cmd_probe_food(s, *, transport, now) -> int:
     key, asked = _key(interactive=True)
     if not key:
@@ -283,6 +297,7 @@ def _main(argv: list[str] | None, *, transport, now, sleep) -> int:
     pr = sub.add_parser("probe", help="데이터 모양 확인 보고서 (인증키를 출력하지 않으므로 붙여 넣어도 안전)")
     pr.add_argument("--date", type=_day, help="기준일 (기본: 어제)")
     sub.add_parser("probe-food", help="고기·수산물 자료 확인 보고서 (DB에 쓰지 않고, 인증키를 출력하지 않음)")
+    sub.add_parser("probe-more", help="새로 신청한 자료(횟감·닭·계란·소고기 부위·양고기 수입) 확인 보고서")
     sub.add_parser("purge", help="보관 기간이 지난 행을 지운다")
     sub.add_parser("forecast", help="예측·채점을 한 번 돌린다 (기준일 예측·정답 채점·재학습·챔피언 교체·경보)")
     st = sub.add_parser("site", help="화면을 정적 파일(index.html·prices.html·forecast.html·orders.html·admin/·ops.html과 data/*.json)로 만든다")
@@ -320,6 +335,8 @@ def _main(argv: list[str] | None, *, transport, now, sleep) -> int:
 
     logging.basicConfig(level=logging.DEBUG if a.verbose else logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     s = load_settings(**({"db_path": a.db} if a.db else {}))
+    if a.cmd == "probe-more":
+        return cmd_probe_more(s, transport=transport, now=now)
     if a.cmd == "probe-food":
         return cmd_probe_food(s, transport=transport, now=now)
     conn = db.connect(s.db_path)

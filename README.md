@@ -412,6 +412,7 @@ sudo bash /opt/auction-radar/src/deploy/server-setup.sh --set-claude-key
 ```
 auction-radar probe              # 데이터 모양 확인 보고서 (키가 없으면 화면에 안 보이게 묻습니다)
 auction-radar probe-food         # 고기·수산물 자료 확인 보고서 (서버에서는 sudo bash deploy/probe-food.sh)
+auction-radar probe-more         # 새로 신청한 자료 확인 보고서 (서버에서는 sudo bash deploy/probe-food.sh probe-more)
 auction-radar codes              # 코드표 받기
 auction-radar poll [--resync]    # 실시간 경매 한 번 모으기 (기본: 오늘)
 auction-radar settle --date D    # 정산정보 하루 (전체 도매시장)
