@@ -478,7 +478,7 @@ def _meat(conn: sqlite3.Connection, now: int) -> dict:
 def _unit(unit: str, size: float | None) -> tuple[str, float]:
     """(보일 단위, 조사 값을 나눌 수). 무게는 kg으로, 나머지는 조사 단위 그대로(예: 10마리)."""
     size = size or 1.0
-    b = basis_of(unit)
+    b = basis_of((unit or "").split("(")[0])  # 'kg(그물망 3포기)'처럼 포장을 덧붙인 것도 무게로 본다
     if b and b[0] == "kg":
         return "kg", size * b[1]
     return (unit or "개") if size == 1 else f"{size:g}{unit}", 1.0
@@ -535,6 +535,14 @@ def _plain(name: str) -> str:
     return re.sub(r"\(.*?\)|\s", "", name)
 
 
+SURVEY_ALIAS = {"붉은고추": "홍고추"}  # 조사 이름 → 경매 이름 (같은 품목)
+
+
+def _same_kind(name: str, vrty: str) -> bool:
+    """품종 이름만으로 짝지어도 되는지. '파 > 대파'·'풋고추 > 꽈리고추'는 되고, '고구마 > 밤'(밤고구마)은 견과 밤과 다르다."""
+    return bool(name and vrty) and name[-1] == vrty[-1]
+
+
 def attach_survey(items: list[dict], farm: dict) -> list[dict]:
     """농산물 조사가격을 같은 이름의 경매 품목에 붙이고(item["survey"]), 짝이 없는 것은 목록에 따로 놓을 줄로 돌려준다."""
     keys = {i["key"]: i for i in items}
@@ -544,7 +552,9 @@ def attach_survey(items: list[dict], farm: dict) -> list[dict]:
     alone = []
     for s in farm["items"]:
         k = prices.item_key(s["name"], s["vrty"])
-        hit = (names.get(_plain(s["vrty"])) or (keys.get(k[0]) if k else None) or names.get(_plain(s["name"]))
+        name, vrty = _plain(s["name"]), _plain(s["vrty"])
+        hit = ((names.get(vrty) if _same_kind(name, vrty) else None) or names.get(SURVEY_ALIAS.get(name, ""))
+               or (keys.get(k[0]) if k else None) or names.get(name)
                or (names.get("마늘") if s["name"].endswith("마늘") or "마늘(" in s["name"] else None))
         if hit is None:
             alone.append(s | {"field": FARM_FIELD.get(s["ctgry"], "etc"), "mid": s["group"]})

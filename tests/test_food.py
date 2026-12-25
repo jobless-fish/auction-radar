@@ -342,6 +342,18 @@ def test_farm_survey_joins_auction_items(fake, conn, small, clock):
     assert {(i["name"], i["field"], i["mid"]) for i in alone} == {("건고추", "veg", "채소류"), ("쌀", "etc", "식량작물"), ("바나나", "fruit", "과일류")}
 
 
+def test_farm_survey_is_not_joined_by_variety_name_alone(fake, conn, small, clock):
+    fake.recent = [
+        survey("고구마", 3462, ctgry="200", vrty="밤"), survey("붉은고추", 6028, ctgry="200", vrty="붉은고추"),
+        survey("풋고추", 12950, ctgry="200", vrty="꽈리고추"), survey("배추", 7115, ctgry="200", vrty="월동", unit="kg(그물망 3포기)", size="10"),
+    ]
+    collector(fake, conn, small, clock).food.poll_survey()
+    items = [{"key": f"g:{n}", "label": n} for n in ("밤", "고구마", "홍고추", "꽈리고추", "배추")]
+    assert food.attach_survey(items, food.snapshot(conn, int(clock.t))["farm"]) == []
+    assert [i["label"] for i in items if "survey" not in i] == ["밤"]  # 밤고구마 값이 견과 밤에 붙지 않는다
+    assert [(r["price"], r["basis"]) for r in items[4]["survey"][0]["rows"]] == [(711.5, "kg")]
+
+
 def test_stale_survey_is_hidden(fake, conn, small, clock):
     fake.recent = [survey("굴", 100), survey("쇠고기", 30000, ymd="20220401", ctgry="500")]
     collector(fake, conn, small, clock).food.poll_survey()
