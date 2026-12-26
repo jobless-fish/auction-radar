@@ -823,3 +823,25 @@ main[data-mode="pane"] .intro.scroll { flex: 1; min-height: 0; }
   .tbl.price .item .unit { display: block; margin-left: 0; white-space: normal; }
   .tbl.price tr.part td { white-space: normal; }
 }
+
+/* SQL 분석 */
+.view.sqlv { grid-template-columns: minmax(0, 5fr) minmax(0, 8fr); }
+.asks { display: grid; gap: 6px; padding-bottom: 8px; }
+.ask-row { display: grid; gap: 3px; text-align: left; font: inherit; color: inherit; padding: 9px 11px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-1); cursor: pointer; }
+.ask-row:hover { background: var(--hover); }
+.ask-row[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.ask-row strong { font-size: 13px; }
+.ask-row span { font-size: 12px; color: var(--text-secondary); }
+.q-answer { margin: 4px 0 10px; font-size: 15px; font-weight: 700; }
+.q-why { margin: 0 0 8px; font-size: 13px; line-height: 1.6; }
+.techs { display: flex; flex-wrap: wrap; gap: 5px; }
+.techs span { font-size: 11.5px; padding: 2px 8px; border-radius: 5px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text-secondary); }
+.code { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.code .c-word { color: var(--accent-ink); font-weight: 600; }
+.code .c-note { color: var(--text-3); }
+.code .c-text { color: var(--good); }
+#tbl-tune .link { font: inherit; padding: 0; border: 0; background: none; color: var(--accent-ink); cursor: pointer; text-align: left; }
+#tbl-tune .link[aria-pressed="true"] { font-weight: 700; text-decoration: underline; }
+#tbl-result th, #tbl-result td { white-space: nowrap; }
+meter.speed { width: 100%; min-width: 60px; height: 10px; }
+@media (max-width: 1100px), (max-height: 560px) { .view.sqlv { grid-template-columns: minmax(0, 1fr); } }

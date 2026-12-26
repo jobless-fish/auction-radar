@@ -6,6 +6,7 @@
 - orders.html: 발주(가상 식당 체인, 읽기 전용) (data/orders.json)
 - explain.html: Claude 해설(근거 숫자·검증·발주 초안) (data/explain.json)
 - admin/index.html: 발주 승인(관리자). 웹 서버가 비밀번호로 막고, 데이터와 결정은 승인 서버(api/)가 맡는다
+- sql.html: SQL 분석 (data/sql.json, 쿼리는 sql/*.sql)
 - ops.html: 수집 운영 (data/ops.json, 거래 단위 점검은 data/units.json, 예측 시험용 지난 자료는 data/history.json)
 
 파이썬 프로그램을 밖에 열지 않는다. 1분마다 DB를 읽어 JSON을 굳히고, 화면(js)이 그것을 그린다.
@@ -26,13 +27,13 @@ from pathlib import Path
 from typing import Any
 
 from .config import Settings
-from . import advice, explain, food, forecast, history, home, orders, prices, trend, units
+from . import advice, analysis, explain, food, forecast, history, home, orders, prices, trend, units
 from .ops import snapshot
 
 STATIC_DIR = Path(__file__).parent / "static"
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; "
        "font-src 'self'; base-uri 'none'; form-action 'none'")
-PAGES = ("index.html", "prices.html", "forecast.html", "orders.html", "explain.html", "ops.html")
+PAGES = ("index.html", "prices.html", "forecast.html", "orders.html", "explain.html", "ops.html", "sql.html")
 ADMIN_PAGE = "admin/index.html"
 # 발주 화면을 첫 화면·탭·해설에 드러낼지. 끄면 링크와 문구만 빠진다(제안 계산, 관리자 승인 화면, orders.html 주소는 그대로).
 SHOW_ORDERS = False
@@ -55,10 +56,11 @@ ADMIN_SWAPS = (
     ('<a href="orders.html" aria-current="page">발주</a>',
      '<a href="../orders.html">발주</a>\n    <a href="./" aria-current="page">승인</a>'),
     ('<a href="explain.html">', '<a href="../explain.html">'),
+    ('<a href="sql.html">', '<a href="../sql.html">'),
     ('<a href="ops.html">', '<a href="../ops.html">'),
 )
 CASE_IMAGES = tuple(f"case-{n}.webp" for n in ("order", "biz", "growth", "md", "report", "ship"))  # ? 창의 그림
-STATIC_FILES = (*CASE_IMAGES, "common.js", "cases.js", "home.js", "ops.js", "prices.js", "forecast.js", "orders.js", "explain.js", "style.css")
+STATIC_FILES = (*CASE_IMAGES, "common.js", "cases.js", "home.js", "ops.js", "prices.js", "forecast.js", "orders.js", "explain.js", "sql.js", "style.css")
 
 DETAIL = ("flow", "markets", "origins", "check", "survey")  # 품목을 눌러야 보이는 값. 목록 파일에서 빼 가볍게 둔다
 
@@ -118,6 +120,9 @@ def export_site(conn: sqlite3.Connection, out: Path, now: int, s: Settings, *, c
     ex = explain.snapshot(conn, now)  # 키는 읽지 않는다: 상태는 해설 서비스가 DB에 남긴 것을 쓴다
     ex["cadence_s"] = cadence_s
     ex["health"] = data["health"]
+    sq = analysis.snapshot(conn, now)
+    sq["cadence_s"] = cadence_s
+    sq["health"] = data["health"]
     pr["impact"] = home.impact(pr, od)
     hm = home.snapshot(pr, od, fc, data["health"], show_orders=SHOW_ORDERS)
     hm["cadence_s"] = cadence_s
@@ -137,7 +142,7 @@ def export_site(conn: sqlite3.Connection, out: Path, now: int, s: Settings, *, c
         (out / "data" / "item" / f"{fid}.json").write_text(body, encoding="utf-8")
     sizes = {}
     for name, d in (("ops.json", data), ("prices.json", pr), ("forecast.json", fc), ("orders.json", od),
-                    ("explain.json", ex), ("home.json", hm), ("units.json", units.load(conn) or {})):
+                    ("explain.json", ex), ("home.json", hm), ("units.json", units.load(conn) or {}), ("sql.json", sq)):
         body = json.dumps(d, ensure_ascii=False, separators=(",", ":"))
         (out / "data" / name).write_text(body, encoding="utf-8")
         sizes[name] = len(body.encode())

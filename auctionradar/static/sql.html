@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>auction-radar · SQL 분석</title>
+<link rel="stylesheet" href="style.css">
+<script src="common.js" defer></script>
+<script src="cases.js" defer></script>
+<script src="sql.js" defer></script>
+</head>
+<body class="viz-root">
+<header class="top">
+  <a class="brand" href="./" aria-label="auction-radar 처음으로">
+    <span class="logo" aria-hidden="true">AR</span>
+    <span class="brand-text"><strong>auction-radar</strong><small>전국 공영도매시장 경매 자료 SQL 분석</small></span>
+  </a>
+  <button type="button" class="ask" id="cases-open" aria-haspopup="dialog" aria-label="활용 사례 보기" title="활용 사례 보기">?</button>
+  <nav class="tabs" aria-label="화면 고르기">
+    <a href="./">한눈에 보기</a>
+    <a href="prices.html">오늘 시세</a>
+    <a href="forecast.html">예측</a>
+<!--orders-->    <a href="orders.html">발주</a>
+<!--/orders-->    <a href="explain.html">해설</a>
+    <a href="sql.html" aria-current="page">SQL 분석</a>
+    <a href="ops.html">수집 운영</a>
+  </nav>
+  <div class="meta">
+    <div class="updated" id="updated"></div>
+    <div class="status" id="status" data-level="none" role="status" aria-live="polite"><span class="status-icon" aria-hidden="true"></span><span id="status-text">불러오는 중</span></div>
+  </div>
+</header>
+
+<main>
+  <div class="intro scroll" data-pane="요약">
+  <section class="kpis" id="kpis" aria-label="요약"></section>
+  </div>
+
+  <section class="view two sqlv" data-view="질문과 답">
+    <article class="card" id="card-list" data-pane="질문">
+      <header><h2>자료에 물어본 것</h2><p class="hint">하루 한 번 실제 자료에 돌립니다. 누르면 답과 쿼리가 보입니다.</p></header>
+      <div class="body scroll"><div class="asks" id="asks"></div></div>
+    </article>
+    <article class="card" id="card-query" data-pane="답과 쿼리">
+      <header><h2 id="q-title"></h2><p class="hint" id="q-question"></p></header>
+      <div class="body scroll">
+        <p class="q-answer" id="q-answer"></p>
+        <table class="tbl" id="tbl-result"></table>
+        <h3 class="sub">왜 이렇게 썼나</h3>
+        <p class="q-why" id="q-why"></p>
+        <div class="techs" id="q-tech"></div>
+        <h3 class="sub">쿼리</h3>
+        <pre class="code" id="q-sql"></pre>
+        <h3 class="sub">실행 계획 <small id="q-ms"></small></h3>
+        <pre class="code" id="q-plan"></pre>
+      </div>
+    </article>
+  </section>
+
+  <section class="view two sqlv" data-view="속도 개선">
+    <article class="card" id="card-tune" data-pane="속도 비교">
+      <header><h2>같은 답, 다른 속도</h2><p class="hint" id="t-hint"></p></header>
+      <div class="body scroll"><table class="tbl" id="tbl-tune"></table><p class="note" id="t-note"></p></div>
+    </article>
+    <article class="card" id="card-step" data-pane="방법">
+      <header><h2 id="s-title"></h2><p class="hint" id="s-why"></p></header>
+      <div class="body scroll">
+        <h3 class="sub">쿼리</h3>
+        <pre class="code" id="s-sql"></pre>
+        <h3 class="sub">실행 계획</h3>
+        <pre class="code" id="s-plan"></pre>
+      </div>
+    </article>
+  </section>
+</main>
+
+<footer class="foot">
+  <details><summary>자료 출처와 계산 방법</summary><div class="foot-text">
+  자료: 공공데이터포털 · 한국농수산식품유통공사 전국 공영도매시장 실시간 경매정보·정산정보 (이용허락 제한 없음).
+  쿼리는 저장소의 <code>auctionradar/sql</code> 폴더에 있는 그대로입니다. 읽기 전용으로 돌리고, 정한 시간을 넘기면 멈춥니다.
+  속도 비교는 하루치 낙찰을 메모리에 복사해서 재며, 운영 DB에는 인덱스를 만들지 않습니다.
+  </div></details>
+</footer>
+<div class="tip" id="tip" role="tooltip" hidden></div>
+</body>
+</html>

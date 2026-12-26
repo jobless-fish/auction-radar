@@ -305,7 +305,7 @@ def _main(argv: list[str] | None, *, transport, now, sleep) -> int:
     bt = sub.add_parser("backtest", help="지난 자료(data/history.json)로 학습 모델과 '어제 값 그대로'를 견준다. DB와 인증키가 필요 없다")
     bt.add_argument("file", help="서버의 data/history.json을 받은 파일")
     bt.add_argument("--days", type=int, default=18, help="견줄 마지막 기준일 수")
-    st = sub.add_parser("site", help="화면을 정적 파일(index.html·prices.html·forecast.html·orders.html·admin/·ops.html과 data/*.json)로 만든다")
+    st = sub.add_parser("site", help="화면을 정적 파일(index.html·prices.html·forecast.html·orders.html·admin/·sql.html·ops.html과 data/*.json)로 만든다")
     st.add_argument("--out", required=True, help="만들 폴더")
     st.add_argument("--swap", action="store_true", help="옆 폴더에 만든 뒤 링크만 바꿔 끼운다(서버에서 1분마다)")
     st.add_argument("--cadence", type=int, default=60, help="화면이 다시 읽는 간격(초)")

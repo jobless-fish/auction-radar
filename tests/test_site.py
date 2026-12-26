@@ -77,7 +77,7 @@ def test_export_and_swap(fake, conn, settings, clock, tmp_path):
     info = publish_site(conn, out, int(clock.t), settings, cadence_s=60)
     assert out.is_symlink() and info["health"] == "warn"
     for page, script in (("index.html", "home.js"), ("prices.html", "prices.js"), ("forecast.html", "forecast.js"), ("orders.html", "orders.js"),
-                         ("explain.html", "explain.js"), ("ops.html", "ops.js")):
+                         ("explain.html", "explain.js"), ("ops.html", "ops.js"), ("sql.html", "sql.js")):
         html = (out / page).read_text()
         assert "Content-Security-Policy" in html and "script-src 'self'" in html and 'name="ar-cadence" content="60"' in html
         assert '<script src="common.js" defer></script>' in html and f'<script src="{script}" defer></script>' in html
@@ -93,7 +93,7 @@ def test_export_and_swap(fake, conn, settings, clock, tmp_path):
     assert 'data-admin="0"' in orders_html and "가상 식당 체인" in orders_html
     admin = (out / "admin" / "index.html").read_text()
     assert 'data-admin="1"' in admin and 'src="../orders.js"' in admin and 'href="../style.css"' in admin
-    assert '<a href="./" aria-current="page">승인</a>' in admin and 'href="../ops.html"' in admin
+    assert '<a href="./" aria-current="page">승인</a>' in admin and 'href="../ops.html"' in admin and 'href="../sql.html"' in admin
     assert '<a href="../">한눈에 보기</a>' in admin and '<a href="../prices.html">오늘 시세</a>' in admin
     assert not re.search(r'href="(?!\.\./|\./")', admin)  # 관리자 화면(한 단계 아래)에 고치지 않은 링크가 남지 않는다
     assert 'href="../explain.html"' in admin and 'id="draft"' in admin  # 관리자 화면에만 '초안 넣기'가 움직인다
@@ -158,7 +158,7 @@ def test_pages_scroll_only_inside_sections():
     css = (STATIC_DIR / "style.css").read_text(encoding="utf-8")
     assert "height: 100dvh; overflow: hidden" in css
     pages = sorted(STATIC_DIR.glob("*.html"))
-    assert len(pages) == 6
+    assert len(pages) == 7
     for page in pages:
         html = page.read_text(encoding="utf-8")
         cards = re.findall(r'<article class="card[^>]*>.*?</article>', html, re.S)
@@ -183,7 +183,7 @@ def test_orders_shown_again(monkeypatch):
     """발주를 다시 드러내면 탭과 첫 화면의 두 단계, 해설의 초안 자리가 돌아온다."""
     monkeypatch.setattr(site, "SHOW_ORDERS", True)
     monkeypatch.setattr(site, "SHOW_ADVICE", True)
-    for page in ("index.html", "prices.html", "forecast.html", "explain.html", "ops.html"):
+    for page in ("index.html", "prices.html", "forecast.html", "explain.html", "ops.html", "sql.html"):
         html = site.page_html(60, page)
         assert '<a href="orders.html">발주</a>' in html and "<!--" not in html
     assert 'id="s-order"' in site.page_html(60, "index.html") and 'id="x-stores"' in site.page_html(60, "explain.html")

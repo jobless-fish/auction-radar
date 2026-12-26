@@ -27,7 +27,7 @@ from dataclasses import dataclass, field, fields
 from datetime import datetime
 from statistics import median
 
-from . import db, forecast, orders, prices, units
+from . import analysis, db, forecast, orders, prices, units
 from .api import KIND_LABEL, ApiError
 from .collect import Collector
 from .config import Settings
@@ -240,7 +240,7 @@ class Runner:
 
     def _rollup(self) -> str:
         out = prices.rollup(self.conn, self._now())
-        extra = units.refresh(self.conn, self._now())
+        extra = units.refresh(self.conn, self._now()) or analysis.run(self.conn, self._now())  # 무거운 일은 한 번에 하나만
         return f"{out} · {extra}" if extra else out
 
     def _forecast(self) -> str:

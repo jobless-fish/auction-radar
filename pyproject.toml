@@ -23,7 +23,7 @@ build-backend = "setuptools.build_meta"
 include = ["auctionradar*"]
 
 [tool.setuptools.package-data]
-auctionradar = ["static/*"]
+auctionradar = ["static/*", "sql/*.sql"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

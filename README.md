@@ -87,6 +87,7 @@
 | `/forecast.html` | 다음 거래일 예측 | `data/forecast.json` |
 | `/orders.html` | 발주 (가상 식당 체인, 읽기 전용. 지금은 탭과 링크에서 숨김) | `data/orders.json` |
 | `/admin/` | 발주 승인 (관리자, 비밀번호) | `admin/api/orders` (승인 서버) |
+| `/sql.html` | SQL 분석 (질문마다 답·쿼리·실행 계획) | `data/sql.json` |
 | `/ops.html` | 수집 운영 | `data/ops.json` |
 
 모든 화면에서 차트마다 "표로 보기"가 있고, 밝은 화면·어두운 화면·좁은 화면을 따릅니다. 데이터의 글자는 모두 `textContent`로만 넣고 외부 자원은 쓰지 않습니다(CSP `default-src 'none'`).
@@ -388,6 +389,24 @@
 
 - 키를 넣은 뒤 첫 해설(E1)이 `api.anthropic.com`에서 `claude-opus-5-5`로 14초 만에 왔습니다. 근거에 없는 숫자를 지어내지 않고, 자료가 없으니 시세를 말할 근거가 없다고 답했습니다. 12문장 중 11개가 통과했습니다.
 - 빠진 1문장은 검증기의 잘못이었습니다: "가상 1·2·3호점"처럼 묶어 쓴 매장 이름 속 1·2·3을 숫자로 셌습니다. 지금은 셈하지 않습니다(시험 추가).
+
+### SQL 분석 (`/sql.html`)
+
+모인 자료에 질문 일곱 개를 던지고, 답·결과 표·쿼리·실행 계획·걸린 시간을 함께 보여 줍니다. 쿼리는 [`auctionradar/sql`](auctionradar/sql)에 파일 하나씩 있고, 화면의 설명은 그 파일 맨 위 주석을 그대로 읽습니다.
+
+| 질문 | 쓴 것 |
+|---|---|
+| [평소보다 크게 오른 품목](auctionradar/sql/01_spike.sql) | 이동평균 창(`ROWS BETWEEN`), `LAG` |
+| [며칠째 오르거나 내리는 품목](auctionradar/sql/02_streak.sql) | 연속 구간 찾기(gaps and islands) |
+| [싸게 사기 좋은 요일](auctionradar/sql/03_weekday.sql) | 이동평균으로 추세 빼기, 피벗 |
+| [돈이 몰리는 품목](auctionradar/sql/04_abc.sql) | 누적 합과 비중(ABC 분석) |
+| [같은 물건, 시장마다 다른 값](auctionradar/sql/05_market_gap.sql) | 품종·등급을 맞춘 표준화 비교 |
+| [두 출처 맞춰 보기](auctionradar/sql/06_reconcile.sql) | 조건부 집계로 자료 품질 점검 |
+| [시장마다 경매가 끝나는 시각](auctionradar/sql/07_auction_clock.sql) | 누적 합으로 백분위 시각 찾기 |
+
+- **속도 개선**: "시장·품목마다 그날 마지막 낙찰가"를 상관 서브쿼리, 창 함수, 창 함수 + 덮는 인덱스, `GROUP BY` 한 번으로 풀어 시간과 실행 계획을 견줍니다. 네 답이 같은지도 확인합니다. 하루치 낙찰을 메모리에 복사해 재므로 운영 DB에는 인덱스가 생기지 않습니다.
+- **수집을 막지 않게**: 10분마다 8초까지만 이어서 돌리고 나머지는 다음 차례로 넘깁니다. 쓰기는 막고(`query_only`), 쿼리 하나가 20초를 넘기면 멈춥니다.
+- **확인**: 쿼리마다 손으로 셈한 답과 맞는지 시험합니다(`tests/test_analysis.py`). 예를 들어 좋은 등급만 많이 파는 시장이 비싼 시장으로 잘못 나오지 않는지 봅니다.
 
 ### 수집 운영 (`/ops.html`)
 
