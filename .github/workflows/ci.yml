@@ -1,3 +1,4 @@
+# 서버의 자동 반영(deploy/server-update.sh)이 이 파일의 결과를 보고, 통과한 커밋만 가져간다. 파일 이름을 바꾸면 거기도 바꾼다
 name: ci
 
 on:
