@@ -3,7 +3,8 @@
 모델 세 가지 (모두 "기준일 값 p에서 다음 거래일까지 얼마나 변할지(로그 변화율 ŷ)"를 내고 p·e^ŷ 로 바꾼다)
 - naive "어제 값 그대로": ŷ = 0. 가장 단순한 기준선.
 - mean7 "7일 평균": 최근 7번 거래된 값의 평균.
-- ridge "학습 모델": 최근 세 번의 변화, 7·14번 평균과의 차이, 흔들림, 거래량, 요일로 변화율을 맞히는 릿지 회귀.
+- ridge "학습 모델": 최근 세 번의 변화, 7·14번 평균과의 차이, 되돌아오는 정도, 흔들림, 거래량, 요일로 변화율을 맞히는 릿지 회귀.
+  튀는 값의 비중을 낮춰 배우고(잔차가 큰 행일수록 덜 봄) 예측 폭은 0.8배로 줄인다. 설정은 backtest.py로 골랐다.
   품목마다 따로가 아니라 많이 거래되는 품목 전체를 한 모델로 배운다(품목 하나의 날짜 수로는 부족하다).
 
 때 (한국 시간)
@@ -44,6 +45,7 @@ import sqlite3
 from bisect import bisect_right
 from dataclasses import dataclass
 from datetime import date, datetime
+from operator import mul
 from statistics import median
 
 from . import db, prices
@@ -52,7 +54,7 @@ from .timeutil import KST, kst_day, shift_day
 
 MODELS = ("naive", "mean7", "ridge")
 LABEL = {"naive": "어제 값 그대로", "mean7": "7일 평균", "ridge": "학습 모델"}
-FEATURES = ("r1", "r2", "r3", "dev7", "dev14", "vol7", "nrat", "월", "화", "수", "목", "금", "토", "일")
+FEATURES = ("r1", "r2", "r3", "dev7", "dev14", "vol7", "nrat", "rebound", "gap_med", "gap_ewm", "log_n", "r1_n", "월", "화", "수", "목", "금", "토", "일")
 
 CLOSE_HOUR = 12  # 거래일은 그날 12시에 끝난 것으로 본다
 HIST_DAYS = 150  # 읽을 지난 날(달력 일)
@@ -69,7 +71,10 @@ MIN_TRAIN_ROWS = 200
 MIN_HOLD_ROWS = 30
 GATE_VS_NAIVE = 1.10
 GATE_VS_PREV = 1.25
-LAMBDA = 10.0
+LAMBDA = 100.0
+HUBER = 0.03  # 로그 변화율이 이보다 크게 어긋난 행은 비중을 낮춘다
+ROUNDS = 8  # 비중을 고쳐 다시 푸는 횟수
+SHRINK = 0.8
 CLIP_Y = 0.7  # 학습할 때 변화율을 ±0.7(약 ×2)로 자른다
 CLIP_PRED = 0.5
 CLIP_Z = 5.0
@@ -147,6 +152,14 @@ def vol_of(o: Obs, i: int) -> float:
     return max(VOL_FLOOR, math.sqrt(sum((x - mu) ** 2 for x in lr) / (len(lr) - 1)))
 
 
+def rebound(p: list[float], i: int) -> float:
+    """어제 튄 값이 오늘 되돌아올 몫: 최근 20번 변화의 앞뒤 상관(품목마다 다름) × 마지막 변화."""
+    lr = [math.log(p[j] / p[j - 1]) for j in range(max(1, i - 19), i + 1)]
+    mu = sum(lr) / len(lr)
+    s2 = sum((x - mu) ** 2 for x in lr)
+    return sum((a - mu) * (b - mu) for a, b in zip(lr, lr[1:])) / (s2 + 1e-4) * lr[-1]
+
+
 def features(o: Obs, i: int) -> list[float] | None:
     if i < MIN_OBS - 1:
         return None
@@ -157,8 +170,14 @@ def features(o: Obs, i: int) -> list[float] | None:
     m14 = sum(w14) / len(w14)
     nmed = median(o.n[i - 6:i + 1])
     nrat = math.log(max(o.n[i], 1) / max(nmed, 1))
+    lp = [math.log(x) for x in p[max(0, i - 9):i + 1]]
+    ewm = lp[0]
+    for x in lp[1:]:
+        ewm += 0.5 * (x - ewm)
+    n = max(o.n[i], 1)
     wd = date.fromisoformat(o.days[i]).weekday()
-    return [lr[-1], lr[-2], lr[-3], math.log(p[i] / m7), math.log(p[i] / m14), vol_of(o, i), nrat] + \
+    return [lr[-1], lr[-2], lr[-3], math.log(p[i] / m7), math.log(p[i] / m14), vol_of(o, i), nrat,
+            rebound(p, i), median(lp[-5:]) - lp[-1], ewm - lp[-1], math.log(n), 10 * lr[-1] / math.sqrt(n)] + \
         [1.0 if wd == k else 0.0 for k in range(7)]
 
 
@@ -192,7 +211,11 @@ def _solve(a: list[list[float]], b: list[float]) -> list[float]:
     return x
 
 
-def fit_ridge(xs: list[list[float]], ys: list[float], lam: float = LAMBDA) -> dict:
+def fit_ridge(xs: list[list[float]], ys: list[float], lam: float = LAMBDA, huber: float = HUBER, shrink: float = SHRINK) -> dict:
+    """튀는 값에 끌려가지 않는 릿지: 크게 어긋난 행일수록 비중을 낮춰(잔차 분의 huber) 몇 번 다시 푼다.
+
+    절편은 두지 않는다. 최근 장이 한쪽으로 올랐거나 내렸다고 그 흐름을 모든 품목에 더하지 않기 위해서다.
+    """
     n, k = len(xs), len(xs[0])
     mu = [sum(x[j] for x in xs) / n for j in range(k)]
     sd = []
@@ -200,32 +223,37 @@ def fit_ridge(xs: list[list[float]], ys: list[float], lam: float = LAMBDA) -> di
         v = sum((x[j] - mu[j]) ** 2 for x in xs) / n
         sd.append(math.sqrt(v) if v > 1e-12 else 1.0)
     yc = [max(-CLIP_Y, min(CLIP_Y, y)) for y in ys]
-    b0 = sum(yc) / n
-    a = [[0.0] * k for _ in range(k)]
-    b = [0.0] * k
-    for x, y in zip(xs, yc):
-        z = [max(-CLIP_Z, min(CLIP_Z, (x[j] - mu[j]) / sd[j])) for j in range(k)]
-        r = y - b0
+    zs = [[max(-CLIP_Z, min(CLIP_Z, (x[j] - mu[j]) / sd[j])) for j in range(k)] for x in xs]
+    u = [1.0] * n
+    w = [0.0] * k
+    for _ in range(ROUNDS):
+        a = [[0.0] * k for _ in range(k)]
+        b = [0.0] * k
+        for z, y, ui in zip(zs, yc, u):
+            for i in range(k):
+                zi = z[i] * ui
+                b[i] += zi * y
+                row = a[i]
+                for j in range(i, k):
+                    row[j] += zi * z[j]
         for i in range(k):
-            zi = z[i]
-            if zi == 0.0:
-                continue
-            b[i] += zi * r
-            row = a[i]
-            for j in range(i, k):
-                row[j] += zi * z[j]
-    for i in range(k):
-        for j in range(i):
-            a[i][j] = a[j][i]
-        a[i][i] += lam
-    w = _solve(a, b)
-    return {"features": list(FEATURES), "mu": mu, "sd": sd, "w": w, "b0": b0, "lam": lam}
+            for j in range(i):
+                a[i][j] = a[j][i]
+            a[i][i] += lam
+        w = _solve(a, b)
+        u = [min(1.0, huber / max(abs(y - sum(map(mul, w, z))), 1e-9)) for z, y in zip(zs, yc)]
+    return {"features": list(FEATURES), "mu": mu, "sd": sd, "w": w, "lam": lam, "huber": huber, "shrink": shrink}
 
 
 def predict_ridge(params: dict, x: list[float]) -> float:
     mu, sd, w = params["mu"], params["sd"], params["w"]
-    s = params["b0"] + sum(wj * max(-CLIP_Z, min(CLIP_Z, (xj - m) / d)) for wj, xj, m, d in zip(w, x, mu, sd))
-    return max(-CLIP_PRED, min(CLIP_PRED, s))
+    s = params.get("b0", 0.0) + sum(wj * max(-CLIP_Z, min(CLIP_Z, (xj - m) / d)) for wj, xj, m, d in zip(w, x, mu, sd))
+    return max(-CLIP_PRED, min(CLIP_PRED, s * params.get("shrink", 1.0)))
+
+
+def usable(params: dict | None) -> bool:
+    """지금 특징으로 배운 모델인지. 특징이 바뀌기 전의 버전은 쓰지도 견주지도 않는다."""
+    return bool(params and "w" in params and params.get("features") == list(FEATURES))
 
 
 def predict(model: str, o: Obs, i: int, params: dict | None) -> float | None:
@@ -233,10 +261,10 @@ def predict(model: str, o: Obs, i: int, params: dict | None) -> float | None:
         return 0.0
     if model == "mean7":
         return mean_pred(o, i)
-    if params is None or "w" not in params:
+    if not usable(params):
         return None
     x = features(o, i)
-    return None if x is None else predict_ridge(params, x)
+    return None if x is None else predict_ridge(params, x)  # type: ignore[arg-type]
 
 
 # ---- 품목 고르기 ------------------------------------------------------------------
@@ -274,16 +302,20 @@ class Row:
     vol: float
 
 
-def dataset(h: History, keys: list[str], until: str) -> list[Row]:
-    """기준일·다음 거래일이 모두 until 이하이고 다 모인 (품목, 기준일) 행."""
+def dataset_with_targets(h: History, keys: list[str], until: str) -> list[tuple[Row, str]]:
+    """기준일·다음 거래일이 모두 until 이하이고 다 모인 (품목, 기준일) 행과 그 정답 날."""
     rows = []
     for key in keys:
         o = observations(h, key, pick_basis(h.cells.get(key, {})), until)
         for i in range(len(o.days) - 1):
             if o.days[i + 1] > shift_day(o.days[i], TARGET_WITHIN) or not (o.full[i] and o.full[i + 1]):
                 continue
-            rows.append(Row(key, o.days[i], math.log(o.p[i + 1] / o.p[i]), features(o, i), mean_pred(o, i), vol_of(o, i)))
+            rows.append((Row(key, o.days[i], math.log(o.p[i + 1] / o.p[i]), features(o, i), mean_pred(o, i), vol_of(o, i)), o.days[i + 1]))
     return rows
+
+
+def dataset(h: History, keys: list[str], until: str) -> list[Row]:
+    return [r for r, _ in dataset_with_targets(h, keys, until)]
 
 
 def ape(yhat: float, y: float) -> float:
@@ -339,7 +371,7 @@ def _pct(v: float | None) -> str:
 
 
 # ---- 재학습 -----------------------------------------------------------------------
-def retrain(conn: sqlite3.Connection, h: History, until: str, now: int) -> str:
+def retrain(conn: sqlite3.Connection, h: History, until: str, now: int, version: str | None = None) -> str:
     """until까지 정답이 나온 자료로 다시 학습·보정한다. 결과 한 줄을 돌려준다."""
     rows = dataset(h, train_items(h, until), until)
     bases = sorted({r.base for r in rows})
@@ -347,7 +379,7 @@ def retrain(conn: sqlite3.Connection, h: History, until: str, now: int) -> str:
     train = [r for r in rows if r.base not in hold_set and r.x is not None]
     hold = [r for r in rows if r.base in hold_set]
     hold_x = [r for r in hold if r.x is not None]
-    version = until
+    version = version or until
 
     def save(model: str, n: int, params: dict, mape: float | None, naive: float | None, prev: float | None,
              status: str, note: str) -> None:
@@ -380,7 +412,7 @@ def retrain(conn: sqlite3.Connection, h: History, until: str, now: int) -> str:
             p_h = fit_ridge([r.x for r in train], [r.y for r in train])  # type: ignore[misc]
             preds = [predict_ridge(p_h, r.x) for r in hold_x]  # type: ignore[arg-type]
             mape = _mean([ape(a, r.y) for a, r in zip(preds, hold_x)])
-            if prev and "w" in prev[1]:
+            if prev and usable(prev[1]):
                 prev_mape = _mean([ape(predict_ridge(prev[1], r.x), r.y) for r in hold_x])  # type: ignore[arg-type]
         except (ValueError, OverflowError, ZeroDivisionError) as e:
             reason = f"학습 실패: {e}"
@@ -394,7 +426,7 @@ def retrain(conn: sqlite3.Connection, h: History, until: str, now: int) -> str:
     if reason:
         last = conn.execute("SELECT note FROM models WHERE model = 'ridge' ORDER BY train_until DESC, trained_at DESC LIMIT 1").fetchone()
         save("ridge", len(train), {}, mape, naive_on, prev_mape, "rejected", reason)
-        keep = f" · 지난 버전 {prev[0]} 계속 씀" if prev else " · 쓸 수 있는 학습 모델 없음"
+        keep = f" · 지난 버전 {prev[0]} 계속 씀" if prev and usable(prev[1]) else " · 쓸 수 있는 학습 모델 없음"
         if not (reason.startswith("학습 행 부족") and last and last["note"].startswith("학습 행 부족")):
             event(conn, now, "reject", "ridge", reason + keep)  # 자료가 모이는 동안 같은 까닭을 날마다 남기지 않는다
         return "관문 탈락"
@@ -675,10 +707,13 @@ def run(conn: sqlite3.Connection, now: float) -> str:
     new, fin, shut = score(conn, h, closed, now)
     promoted = review_champion(conn, now)  # 새 예측을 내기 전에: 오늘 예측부터 새 챔피언 표시가 붙게
     parts = []
+    act = active_params(conn, "ridge")
+    old = act is not None and not usable(act[1])  # 특징이 바뀌었으면 같은 기준일이라도 다시 배운다
     if base is None:
         parts.append("예측할 거래일 자료 없음")
     elif conn.execute("SELECT 1 FROM forecasts WHERE base_date = ? LIMIT 1", (base,)).fetchone():
-        parts.append(f"기준일 {base} 예측 있음")
+        # 이미 낸 예측과 그 버전은 그대로 두고, 다음 기준일에 쓸 모델만 새 이름으로 배운다
+        parts.append(f"기준일 {base} 예측 있음" + (f" · {retrain(conn, h, base, now, f'{base}-2')}" if old else ""))
     elif _data_after(conn, base, now):
         if db.get_meta(conn, META_SKIP) != base:
             db.set_meta(conn, META_SKIP, base)
@@ -690,7 +725,7 @@ def run(conn: sqlite3.Connection, now: float) -> str:
         parts.append(f"기준일 {base} 자료가 덜 모여 기다림")
     else:
         latest = conn.execute("SELECT MAX(train_until) FROM models").fetchone()[0]
-        rt = retrain(conn, h, base, now) if latest is None or latest < base else "학습 그대로"
+        rt = retrain(conn, h, base, now) if latest is None or latest < base or old else "학습 그대로"
         made = make(conn, h, base, now)
         parts.append(f"기준일 {base} 새 예측 {made}건 · {rt}")
     parts.append(f"채점 {new}건 · 확정 {fin}건" + (f" · 거래 없어 닫음 {shut}건" if shut else ""))

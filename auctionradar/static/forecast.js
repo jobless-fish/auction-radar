@@ -348,7 +348,7 @@
 
   function renderFoot(d) {
     const m = d.method;
-    $("foot-method").textContent = ` 방법: 거래일은 그날 ${m.close_hour}시에 끝난 것으로 보고, 끝난 가장 최근 거래일을 기준일로 품목마다 한 번 예측합니다(고치지 않음). 모델은 '어제 값 그대로', '7일 평균', 학습 모델(최근 변화·평균과의 차이·흔들림·거래량·요일로 다음 거래일 변화율을 맞히는 릿지 회귀) 셋입니다. 챔피언은 최근 ${m.window}채점일에서 같은 품목·같은 날끼리 견줘 오차가 ${Math.round((1 - m.promote_margin) * 100)}% 넘게 작고(채점일 ${m.promote_days}일·${m.promote_pairs}쌍 이상) 날짜별로도 꾸준히 나을 때(t ≥ ${m.promote_t}) 바꾸고, 바꾼 뒤 ${m.cooldown_days}일은 그대로 둡니다. 정답이 기준일 뒤 ${m.target_within}일 안에 없으면 채점하지 않고 닫습니다.`;
+    $("foot-method").textContent = ` 방법: 거래일은 그날 ${m.close_hour}시에 끝난 것으로 보고, 끝난 가장 최근 거래일을 기준일로 품목마다 한 번 예측합니다(고치지 않음). 모델은 '어제 값 그대로', '7일 평균', 학습 모델(최근 변화·평균과의 차이·되돌아오는 정도·흔들림·거래량·요일로 다음 거래일 변화율을 맞히는 릿지 회귀. 튀는 값은 덜 보고 배움) 셋입니다. 챔피언은 최근 ${m.window}채점일에서 같은 품목·같은 날끼리 견줘 오차가 ${Math.round((1 - m.promote_margin) * 100)}% 넘게 작고(채점일 ${m.promote_days}일·${m.promote_pairs}쌍 이상) 날짜별로도 꾸준히 나을 때(t ≥ ${m.promote_t}) 바꾸고, 바꾼 뒤 ${m.cooldown_days}일은 그대로 둡니다. 정답이 기준일 뒤 ${m.target_within}일 안에 없으면 채점하지 않고 닫습니다.`;
   }
 
   function render(d, now) {

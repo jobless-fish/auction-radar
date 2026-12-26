@@ -10,7 +10,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
-from . import db, explain, forecast, orders
+from . import backtest, db, explain, forecast, orders
 from .api import KIND_LABEL, ApiError, KatClient
 from .collect import Collector, make_client, make_ekape, make_quotes
 from .config import KEY_ENV, load_settings, service_key
@@ -302,6 +302,9 @@ def _main(argv: list[str] | None, *, transport, now, sleep) -> int:
     sub.add_parser("probe-more", help="새로 신청한 자료(횟감·닭·계란·소고기 부위·양고기 수입) 확인 보고서")
     sub.add_parser("purge", help="보관 기간이 지난 행을 지운다")
     sub.add_parser("forecast", help="예측·채점을 한 번 돌린다 (기준일 예측·정답 채점·재학습·챔피언 교체·경보)")
+    bt = sub.add_parser("backtest", help="지난 자료(data/history.json)로 학습 모델과 '어제 값 그대로'를 견준다. DB와 인증키가 필요 없다")
+    bt.add_argument("file", help="서버의 data/history.json을 받은 파일")
+    bt.add_argument("--days", type=int, default=18, help="견줄 마지막 기준일 수")
     st = sub.add_parser("site", help="화면을 정적 파일(index.html·prices.html·forecast.html·orders.html·admin/·ops.html과 data/*.json)로 만든다")
     st.add_argument("--out", required=True, help="만들 폴더")
     st.add_argument("--swap", action="store_true", help="옆 폴더에 만든 뒤 링크만 바꿔 끼운다(서버에서 1분마다)")
@@ -336,6 +339,9 @@ def _main(argv: list[str] | None, *, transport, now, sleep) -> int:
     a = p.parse_args(argv)
 
     logging.basicConfig(level=logging.DEBUG if a.verbose else logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    if a.cmd == "backtest":
+        print(backtest.report(backtest.read(a.file), a.days))
+        return 0
     s = load_settings(**({"db_path": a.db} if a.db else {}))
     if a.cmd == "probe-more":
         return cmd_probe_more(s, transport=transport, now=now)

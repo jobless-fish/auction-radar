@@ -65,10 +65,12 @@ def test_ridge_learns_a_linear_rule():
     for _ in range(400):
         x = [rnd.gauss(0, 1) for _ in range(3)]
         xs.append(x)
-        ys.append(0.05 + 0.2 * x[0] - 0.1 * x[1] + rnd.gauss(0, 0.01))
-    p = fit_ridge(xs, ys, lam=0.1)
-    assert predict_ridge(p, [1, 0, 0]) == pytest.approx(0.25, abs=0.01)
-    assert predict_ridge(p, [0, 2, 5]) == pytest.approx(-0.15, abs=0.01)
+        ys.append(0.2 * x[0] - 0.1 * x[1] + rnd.gauss(0, 0.01))
+    for i in range(0, 400, 25):
+        ys[i] = 0.6  # 한쪽으로 튄 값이 섞여도 규칙을 찾는다
+    p = fit_ridge(xs, ys, lam=0.1, shrink=1.0)
+    assert predict_ridge(p, [1, 0, 0]) == pytest.approx(0.2, abs=0.015)
+    assert predict_ridge(p, [0, 2, 5]) == pytest.approx(-0.2, abs=0.015)
     assert predict_ridge(p, [30, 0, 0]) == CLIP_PRED  # 너무 큰 변화는 자른다
 
 
@@ -174,6 +176,30 @@ def test_retrain_passes_gate_and_beats_baseline(conn):
     f = rows(conn, days[-1], "g:품목0")
     assert set(f) == {"naive", "mean7", "ridge"} and f["ridge"]["version"] == days[-1]
     assert kinds(conn) == ["retrain", "start"]
+
+
+def test_old_feature_set_is_not_used_and_is_retrained(conn):
+    days = mean_reverting(conn)
+    h = load_history(conn, shift_day(days[-1], -200), shift_day(days[-1], 1))
+    forecast.retrain(conn, h, days[-1], at(days[-1], 12))
+    p = json.loads(conn.execute("SELECT params FROM models WHERE model = 'ridge'").fetchone()[0])
+    old = p | {"features": p["features"][:3], "w": p["w"][:3]}
+    conn.execute("UPDATE models SET params = ? WHERE model = 'ridge'", (json.dumps(old),))
+    assert not forecast.usable(old)
+    assert "재학습" in forecast.run(conn, at(days[-1], 13))
+    assert forecast.usable(forecast.active_params(conn, "ridge")[1]) and "ridge" in rows(conn, days[-1], "g:품목0")
+
+
+def test_new_features_after_forecast_keep_the_made_forecast(conn):
+    days = mean_reverting(conn)
+    forecast.run(conn, at(days[-1], 13))
+    before = dict(rows(conn, days[-1], "g:품목0")["ridge"])
+    p = json.loads(conn.execute("SELECT params FROM models WHERE model = 'ridge'").fetchone()[0])
+    conn.execute("UPDATE models SET params = ? WHERE model = 'ridge'", (json.dumps(p | {"features": ["r1"]}),))
+    assert "재학습" in forecast.run(conn, at(days[-1], 14))
+    assert dict(rows(conn, days[-1], "g:품목0")["ridge"]) == before
+    assert forecast.active_params(conn, "ridge")[0] == days[-1] + "-2"
+    assert "재학습" not in forecast.run(conn, at(days[-1], 15))
 
 
 def test_gate_rejects_worse_than_baseline(conn, monkeypatch):
