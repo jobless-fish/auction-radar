@@ -438,7 +438,7 @@ sudo bash /opt/auction-radar/src/deploy/server-setup.sh
 ```
 
 - 처음 실행할 때 인증키를 **화면에 보이지 않게** 묻고 `/etc/auction-radar/env`(root만 읽음, 600)에만 둡니다. 키 모양이 이상하면(공백·따옴표) 거절합니다. 나중에 바꾸려면 `--set-key`.
-- 전용 계정 `auctionradar`, 전용 파이썬 3.12(uv), systemd 서비스 `auction-radar`(수집)와 타이머 `auction-radar-site`(화면 1분마다)·`auction-radar-update`(GitHub main을 10분마다 받아 반영, 실패하면 되돌림)·`auction-radar-explain`(Claude 해설, 30분마다 확인하고 보낼 때만 보냄)을 둡니다.
+- 전용 계정 `auctionradar`, 전용 파이썬 3.12(uv), systemd 서비스 `auction-radar`(수집)와 타이머 `auction-radar-site`(화면 1분마다)·`auction-radar-update`(CI를 통과한 GitHub main을 10분마다 받아 반영, 실패하면 되돌림)·`auction-radar-explain`(Claude 해설, 30분마다 확인하고 보낼 때만 보냄)을 둡니다.
 - CPU 40%·메모리 300MB 상한, 낮은 우선순위, 쓰기는 `/var/lib/auction-radar`만. 화면 만들기 서비스는 키 파일을 읽지 않고 인터넷도 쓰지 않습니다.
 - Caddy에는 `auction.<허브 주소>` 조각 파일 하나와 import 한 줄만 붙입니다. 검사를 통과할 때만 다시 읽고, 실패하면 되돌립니다.
 - 걷어 내기: `--remove`(DB·키는 남김), `--remove --purge`(모두 지움). 자동 반영을 끄려면 `--no-autoupdate`.
@@ -511,6 +511,17 @@ pytest
 | 서버처럼 설치 | 저장소 밖에 보통 설치를 하고 빈 DB로 화면을 만들어, 설치본에서만 빠지는 파일을 찾습니다 |
 
 비밀 값은 쓰지 않고 저장소 읽기 권한만 줍니다. 쓰는 액션은 커밋으로 고정했습니다.
+
+**통과한 코드만 배포합니다.** GitHub가 서버에 접속하지 않고, 서버가 10분마다 새 커밋을 보고 직접 가져갑니다. 그래서 서버 접속 키를 GitHub에 둘 일이 없습니다([`server-update.sh`](deploy/server-update.sh)).
+
+| 새 커밋의 CI | 서버가 하는 일 |
+|---|---|
+| 통과 | 빈 DB로 설치를 시험한 뒤 바꿔 끼움. 실패하면 직전 커밋으로 되돌림 |
+| 도는 중, 기록 없음 | 1분 간격으로 다섯 번까지 보고 다음 차례로 넘김 |
+| 실패·취소 | 반영하지 않고 지금 버전 유지 |
+| 물어보지 못함 | 반영하지 않고 지금 버전 유지 |
+
+GitHub Actions가 멈췄는데 급히 반영해야 하면 서버에서 `sudo AR_SKIP_CI=1 bash /opt/auction-radar/src/deploy/server-update.sh`로 넘길 수 있습니다. 마지막 결과는 `/var/lib/auction-radar/update-status`에 한 줄로 남습니다.
 
 테스트는 Swagger 명세와 같은 모양으로 응답하는 가짜 API 서버를 씁니다. 테스트의 행은 시험용으로 지어낸 값입니다.
 기관 서버 무응답(05)·시간 초과·인증키 문제·예산 소진을 흉내 내 수집 루프가 간격을 늘리고 쉬는지 확인하고,
