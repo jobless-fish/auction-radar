@@ -26,6 +26,7 @@
 	}
 	header {
 		Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors https://jobless-fish.github.io"
+		Strict-Transport-Security max-age=31536000
 		X-Content-Type-Options nosniff
 		Referrer-Policy no-referrer
 		Cache-Control no-cache
