@@ -131,7 +131,15 @@ def test_tuning_checks_that_all_four_agree(conn):
     t = analysis.tune(conn, DAY)
     assert t["same"] and t["groups"] == 21 and t["rows"] == 300 and len(t["steps"]) == 4
     assert any("COVERING INDEX" in x for x in t["steps"][2]["plan"]) and not any("TEMP B-TREE" in x for x in t["steps"][2]["plan"])
+    assert t["sample"] == 300 and t["steps"][2]["setup_ms"] is not None and t["steps"][0]["setup_ms"] is None
     assert [r[0] for r in conn.execute("SELECT name FROM sqlite_master ORDER BY 1")] == before
+
+
+def test_tuning_does_not_claim_the_same_answer_when_one_was_cut_off(conn, monkeypatch):
+    db.insert_trades(conn, [trade(i, day=DAY, price=1000 + i) for i in range(50)], NOW, "initial")
+    real = analysis._race
+    monkeypatch.setattr(analysis, "_race", lambda rows, limit: (lambda s, a: (s, [None] + a[1:]))(*real(rows, limit)))
+    assert analysis.tune(conn, DAY)["same"] is False
 
 
 def test_one_at_a_time_then_nothing_until_tomorrow(conn):

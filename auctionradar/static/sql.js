@@ -32,7 +32,7 @@
       kpi("실시간 낙찰", n(d.size.trades), "행", "경매 한 건이 한 줄"),
       kpi("정산 자료", n(d.size.settlements), "행", "품목·등급·크기별 하루 값"),
       kpi("분석 쿼리", done.length, `/ ${d.queries.length}개`, done.length ? `모두 돌리는 데 ${ms(total)}` : "차례로 돌리는 중"),
-      t ? kpi("속도 개선", `${n(Math.round(t[0].ms / best))}배`, "", `${ms(t[0].ms)}${t[0].over ? " 넘게" : ""} → ${ms(best)}`) : kpi("속도 개선", "-", "", "아직 재기 전"),
+      t ? kpi("속도 개선", `${n(Math.round(t[0].ms / best))}배`, t[0].over ? "넘게" : "", `${ms(t[0].ms)}${t[0].over ? " 넘게" : ""} → ${ms(best)}`) : kpi("속도 개선", "-", "", "아직 재기 전"),
     );
   }
 
@@ -79,9 +79,16 @@
       bar.max = max;
       bar.value = s.ms;
       bar.setAttribute("aria-label", `${s.name} ${ms(s.ms)}`);
-      return [b, { t: `${ms(s.ms)}${s.over ? " 넘게" : ""}`, cls: "num" }, bar, { t: i ? `${n(Math.round((steps[0].ms / s.ms) * 10) / 10)}배 빠름` : "기준", cls: "num" }];
+      return [b, { t: `${ms(s.ms)}${s.over ? " 넘게" : ""}`, cls: "num" }, bar, { t: i ? `${n(Math.round(steps[0].ms / s.ms))}배${steps[0].over ? " 넘게" : ""} 빠름` : "기준", cls: "num" }];
     }), "아직 재기 전");
-    $("t-note").textContent = t ? `${t.same ? "네 방법의 답이 모두 같은지 확인했습니다. " : "답이 같은지 확인하지 못한 방법이 있습니다. "}세 번 재서 가운데 값입니다(3초를 넘으면 한 번). 셋째부터는 인덱스를 더한 상태입니다.` : "";
+    const slow = steps.filter((x) => x.over).map((x) => x.name);
+    const made = steps.find((x) => x.setup_ms);
+    $("t-note").textContent = !t ? "" : [
+      t.same ? `앞의 ${n(t.sample)}줄에서 네 방법의 답이 모두 같은지 확인했습니다.` : "답이 서로 다른 방법이 있어 확인이 필요합니다.",
+      slow.length ? `${slow.join("·")}: ${data.limit_s}초를 넘겨 멈췄습니다. 실제 차이는 표보다 큽니다.` : "",
+      made ? `셋째부터는 인덱스가 있는 상태이고, 인덱스를 만드는 데 ${ms(made.setup_ms)}가 따로 들었습니다.` : "",
+      "세 번 재서 가운데 값입니다(3초를 넘으면 한 번).",
+    ].filter(Boolean).join(" ");
     const s = steps[stepNo];
     $("s-title").textContent = s ? s.name : "방법";
     $("s-why").textContent = s ? s.note : "";

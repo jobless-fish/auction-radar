@@ -27,7 +27,9 @@ BUDGET_S = 8.0
 STEP = 20000  # 이만큼의 VM 명령마다 시간을 본다
 HEAD = {"제목": "title", "질문": "question", "답": "answer", "쓴 것": "tech", "까닭": "why"}
 TUNE = "tuning"
+TUNE_VERSION = 2
 TUNE_ROWS_MAX = 150_000
+SAMPLE_ROWS = 5_000  # 네 방법의 답을 모두 견줄 줄 수
 
 
 def queries() -> list[dict]:
@@ -88,9 +90,13 @@ def run_query(conn: sqlite3.Connection, q: dict, day: str, limit_s: float = LIMI
         conn.set_progress_handler(None, 0)
         conn.execute("PRAGMA query_only = OFF")
     out["ms"] = round((time.perf_counter() - t) * 1000)
-    if out["rows"]:
-        out["answer"] = q["answer"].format(**{c: _say(v) for c, v in zip(out["columns"], out["rows"][0])})
+    out["answer"] = _answer(q, out)
     return out
+
+
+def _answer(q: dict, r: dict) -> str | None:
+    """결과 첫 줄로 '답' 문장을 채운다."""
+    return q["answer"].format(**{c: _say(v) for c, v in zip(r["columns"], r["rows"][0])}) if r["rows"] else None
 
 
 def _say(v: object) -> str:
@@ -122,28 +128,29 @@ FROM (
     GROUP BY market_nm, sclsf_cd)"""
 
 
-def tune(conn: sqlite3.Connection, day: str, limit_s: float = LIMIT_S) -> dict:
-    """같은 답을 내는 네 가지 쓰기를 하루치 복사본에서 잰다. 답이 같은지도 확인한다."""
+_STEPS = (
+    ("상관 서브쿼리", "줄마다 '내가 마지막인가'를 다시 묻는다. 같은 품목의 줄을 매번 훑는다.", None, _SUB),
+    ("창 함수", "한 번만 읽고 묶음 안에서 순위를 매긴다. 대신 전체를 정렬한다.", None, _WIN),
+    ("창 함수 + 덮는 인덱스", "인덱스가 이미 그 순서라 정렬이 사라지고, 필요한 칸이 다 들어 있어 표를 읽지 않는다.", _INDEX, _WIN),
+    ("GROUP BY 한 번", "순위를 매기지 않고 묶음마다 가장 늦은 줄만 남긴다. MAX와 같은 줄의 값을 주는 것은 SQLite만의 약속이라 다른 DB로 옮기면 못 쓴다.",
+     None, _BARE))
+
+
+def _race(rows: list[tuple], limit_s: float) -> tuple[list[dict], list]:
+    """메모리 DB에 담아 네 방법을 차례로 잰다. 제한에 걸려 멈춘 방법의 답은 None."""
     mem = sqlite3.connect(":memory:")
     try:
         mem.execute("CREATE TABLE trades (trd_date TEXT, market_nm TEXT, sclsf_cd TEXT, scsbd_at INTEGER, price REAL)")
-        # 같은 시각 낙찰이 여럿이면 어느 줄이 마지막인지 정해지지 않는다. 답을 견줄 수 있게 시각마다 하나(가장 비싼 값)만 옮긴다
-        rows = conn.execute("SELECT trd_date, market_nm, lclsf_cd || mclsf_cd || sclsf_cd, scsbd_at, MAX(price) FROM trades "
-                            "WHERE trd_date = ? AND scsbd_at IS NOT NULL AND price > 0 AND market_nm IS NOT NULL AND sclsf_cd IS NOT NULL "
-                            "GROUP BY 1, 2, 3, 4 LIMIT ?", (day, TUNE_ROWS_MAX)).fetchall()
-        mem.executemany("INSERT INTO trades VALUES (?, ?, ?, ?, ?)", [tuple(r) for r in rows])
+        mem.executemany("INSERT INTO trades VALUES (?, ?, ?, ?, ?)", rows)
         mem.execute("CREATE INDEX trades_date_item ON trades (trd_date, sclsf_cd)")  # 운영 DB와 같은 인덱스에서 시작한다
-        steps = []
-        answers = []
-        for name, note, setup, sql in (
-                ("상관 서브쿼리", "줄마다 '내가 마지막인가'를 다시 묻는다. 같은 품목의 줄을 매번 훑는다.", None, _SUB),
-                ("창 함수", "한 번만 읽고 묶음 안에서 순위를 매긴다. 대신 전체를 정렬한다.", None, _WIN),
-                ("창 함수 + 덮는 인덱스", "인덱스가 이미 그 순서라 정렬이 사라지고, 필요한 칸이 다 들어 있어 표를 읽지 않는다.", _INDEX, _WIN),
-                ("GROUP BY 한 번", "순위를 매기지 않고 묶음마다 가장 늦은 줄만 남긴다. MAX와 같은 줄의 값을 주는 것은 SQLite만의 약속이라 다른 DB로 옮기면 못 쓴다.",
-                 None, _BARE)):
+        steps, answers = [], []
+        for name, note, setup, sql in _STEPS:
+            step: dict = {"name": name, "note": note, "setup": setup, "setup_ms": None, "sql": sql, "ms": None, "over": False}
             if setup:
+                t = time.perf_counter()
                 mem.execute(setup)
-            step: dict = {"name": name, "note": note, "setup": setup, "sql": sql, "plan": _plan(mem, sql, {}), "ms": None, "over": False}
+                step["setup_ms"] = round((time.perf_counter() - t) * 1000, 1)
+            step["plan"] = _plan(mem, sql, {})
             times = []
             ans = None
             for _ in range(3):
@@ -159,13 +166,27 @@ def tune(conn: sqlite3.Connection, day: str, limit_s: float = LIMIT_S) -> dict:
                 if step["over"] or times[-1] > 3000:
                     break
             step["ms"] = round(median(times), 1)
-            if ans is not None:
-                answers.append(ans)
             steps.append(step)
-        return {"day": day, "question": TUNE_QUESTION, "rows": len(rows), "groups": len(answers[0]) if answers else 0,
-                "same": len(answers) >= 2 and all(a == answers[0] for a in answers), "steps": steps}
+            answers.append(ans)
+        return steps, answers
     finally:
         mem.close()
+
+
+def tune(conn: sqlite3.Connection, day: str, limit_s: float = LIMIT_S) -> dict:
+    """같은 답을 내는 네 가지 쓰기를 하루치 복사본에서 잰다. 느린 방법은 다 못 끝낼 수 있어, 답은 앞쪽 일부로 네 방법을 모두 견준다."""
+    # 같은 시각 낙찰이 여럿이면 어느 줄이 마지막인지 정해지지 않는다. 답을 견줄 수 있게 시각마다 하나(가장 비싼 값)만 옮긴다
+    rows = [tuple(r) for r in conn.execute(
+        "SELECT trd_date, market_nm, lclsf_cd || mclsf_cd || sclsf_cd, scsbd_at, MAX(price) FROM trades "
+        "WHERE trd_date = ? AND scsbd_at IS NOT NULL AND price > 0 AND market_nm IS NOT NULL AND sclsf_cd IS NOT NULL "
+        "GROUP BY 1, 2, 3, 4 LIMIT ?", (day, TUNE_ROWS_MAX))]
+    sample = rows[:SAMPLE_ROWS]
+    _, small = _race(sample, limit_s)
+    steps, full = _race(rows, limit_s)
+    done = [a for a in full if a is not None]
+    same = small[0] is not None and all(a == small[0] for a in small) and all(a == done[0] for a in done)
+    return {"day": day, "question": TUNE_QUESTION, "rows": len(rows), "groups": len(done[0]) if done else 0,
+            "same": same, "sample": len(sample), "steps": steps}
 
 
 # ---- 하나씩 돌리기 --------------------------------------------------------------------
@@ -193,11 +214,11 @@ def step(conn: sqlite3.Connection, now: float) -> str:
         set_meta(conn, _key(q), json.dumps(r | {"version": VERSION, "ran": today, "at": int(now), "sql": q["sql"]}, ensure_ascii=False))
         return f"SQL 분석 '{q['title']}' {r['ms']:,}ms" + (f" ({r['error']})" if r["error"] else "")
     old = _done(conn, META + TUNE)
-    if old is None or old["version"] != VERSION:  # 속도 실험은 한 번이면 된다
+    if old is None or old["version"] != TUNE_VERSION:  # 속도 실험은 한 번이면 된다
         r = tune(conn, day)
         if not r["rows"]:
             return ""
-        set_meta(conn, META + TUNE, json.dumps(r | {"version": VERSION, "ran": today, "at": int(now)}, ensure_ascii=False))
+        set_meta(conn, META + TUNE, json.dumps(r | {"version": TUNE_VERSION, "ran": today, "at": int(now)}, ensure_ascii=False))
         return f"SQL 속도 실험 {r['rows']:,}행"
     return ""
 
@@ -217,8 +238,8 @@ def snapshot(conn: sqlite3.Connection, now: int) -> dict:
         old = _done(conn, _key(q))
         fresh = old if old and old["version"] == VERSION and old["sql"] == q["sql"] else None
         items.append({k: q[k] for k in ("id", "title", "question", "tech", "why", "sql")} | {"result": fresh and {
-            k: fresh[k] for k in ("day", "at", "ms", "columns", "rows", "plan", "answer", "error")}})
+            k: fresh[k] for k in ("day", "at", "ms", "columns", "rows", "plan", "error")} | {"answer": _answer(q, fresh)}})
     tuning = _done(conn, META + TUNE)
     size = {r[0]: r[1] for r in conn.execute("SELECT src, SUM(src_rows) FROM rollup_state GROUP BY src")}
-    return {"generated_at": now, "queries": items, "tuning": tuning if tuning and tuning["version"] == VERSION else None,
+    return {"generated_at": now, "queries": items, "tuning": tuning if tuning and tuning["version"] == TUNE_VERSION else None,
             "size": {"trades": size.get("rt", 0), "settlements": size.get("settle", 0)}, "limit_s": LIMIT_S}
