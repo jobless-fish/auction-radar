@@ -78,7 +78,7 @@ def audit(conn: sqlite3.Connection, now: float) -> dict:
         c[2] += cnt * size * b[1]
     days = [r[0] for r in conn.execute("SELECT DISTINCT trd_date FROM settlements WHERE trd_date < ? ORDER BY trd_date DESC LIMIT ?", (today, SETTLE_DAYS))]
     settle: dict[str, list[float]] = defaultdict(lambda: [0, 0.0, 0.0, 0.0])
-    for l, m, s, unit, n, won, tot, base in conn.execute(SETTLES.format(", ".join("?" * len(days))), days) if days else ():
+    for l, m, s, _unit, n, won, tot, base in conn.execute(SETTLES.format(", ".join("?" * len(days))), days) if days else ():
         k = item_key(m or "", s or "", l or "")
         if k:
             names.setdefault(k[0], (k[1], place(l or "")[0]))

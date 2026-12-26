@@ -1,0 +1,69 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read # 읽기만 한다. 비밀 값도 쓰지 않는다
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# 액션은 태그가 아니라 커밋으로 고정한다(태그는 나중에 다른 코드로 바뀔 수 있다)
+jobs:
+  test:
+    name: 테스트 (파이썬 ${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13"] # 서버는 3.12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Caddy 설치 (승인 서버 앞단을 진짜 Caddy로 시험)
+        run: sudo apt-get update -q && sudo apt-get install -yq caddy
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m pytest -q -rs --durations=5
+
+  lint:
+    name: 코드 검사
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: 파이썬
+        run: python -m pip install -q ruff==0.16.9 && ruff check --output-format=github .
+      - name: 설치 스크립트
+        run: shellcheck -S warning deploy/*.sh
+      - name: 화면 스크립트 문법
+        run: for f in auctionradar/static/*.js; do echo "$f"; node --check "$f" || exit 1; done
+
+  install:
+    name: 서버처럼 설치
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -q .
+      - name: 저장소 밖에서 빈 DB로 화면 만들기 (설치본에 빠진 파일 찾기)
+        run: |
+          python "$GITHUB_WORKSPACE/deploy/check-install.py" "$RUNNER_TEMP/smoke"
+        working-directory: ${{ runner.temp }}

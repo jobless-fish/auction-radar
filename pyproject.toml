@@ -25,5 +25,13 @@ include = ["auctionradar*"]
 [tool.setuptools.package-data]
 auctionradar = ["static/*", "sql/*.sql"]
 
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "B"]  # 문법 오류, 안 쓰는 이름, 흔한 실수. 모양새는 따지지 않는다
+ignore = [
+    "E741",  # l·m·s는 대·중·소분류
+    "B905",  # zip 길이는 테스트가 확인한다
+    "B023",  # 반복문 안의 함수는 모두 그 자리에서 바로 부른다
+]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

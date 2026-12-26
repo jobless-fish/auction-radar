@@ -13,7 +13,7 @@ from datetime import datetime
 
 import pytest
 
-from auctionradar import chain, db, orders
+from auctionradar import chain, orders
 from auctionradar.admin import AdminServer, parse_listen
 from auctionradar.prices import WATCH
 from auctionradar.timeutil import KST, shift_day
@@ -424,7 +424,7 @@ def test_old_unknown_totals_are_filled_from_lines(started):
 
 def test_cost_trend_skips_items_without_any_price():
     pr = prices(price=1000)
-    for i, r in pr["items"].items():
+    for r in pr["items"].values():
         r["series"] = [["2026-12-15", 900.0], ["2026-12-16", 1000.0]]
     pr["items"]["새송이"].update(price=None, series=[])
     c = chain.menu_costs(pr)

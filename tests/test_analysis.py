@@ -78,7 +78,7 @@ def test_abc_puts_the_item_crossing_80_percent_in_a(conn):
 def test_market_gap_is_not_fooled_by_grade_mix(conn):
     """좋은 등급만 많이 파는 시장이 평균값은 비싸도, 같은 등급끼리 견주면 차이가 없어야 한다."""
     rows = []
-    for i, day in enumerate(shift_day(DAY, -k) for k in range(5)):
+    for day in (shift_day(DAY, -k) for k in range(5)):
         for v in range(10):
             for g, price in (("특", 2000), ("상", 1000)):
                 for m in range(6):

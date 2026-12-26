@@ -60,9 +60,8 @@ def compose(facts: list[dict], inject: bool = False) -> dict:
         r = _grab(r"원가율 ([\d.]+% → [\d.]+%)", f["text"])
         if r:
             points.append({"kind": "fact", "text": f"[가상 응답] {f['text'].split('(')[0]} 원가율은 {r}입니다.", "refs": [f["id"]]})
-    for f in by_kind.get("health", []) + by_kind.get("alarm", []):
+    if by_kind.get("health") or by_kind.get("alarm"):
         caveats.append("[가상 응답] 수집 상태나 예측 경보가 있어 오늘 숫자는 조심해서 보세요.")
-        break
 
     lines = by_kind.get("line", [])
     for f in by_kind.get("proposal", []):

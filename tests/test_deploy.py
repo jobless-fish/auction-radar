@@ -287,7 +287,7 @@ def start_caddy(tmp_path, port):
             return p
         except OSError:
             if p.poll() is not None:
-                raise AssertionError(p.stderr.read().decode()[-800:])
+                raise AssertionError(p.stderr.read().decode()[-800:]) from None
             time.sleep(0.1)
     p.kill()
     raise AssertionError("caddy가 뜨지 않음")
